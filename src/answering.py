@@ -16,6 +16,7 @@ from src.generation.prompts import (
     extract_citations,
     is_not_found,
 )
+from src.logging_utils import fields
 from src.retrieval.retriever import Retriever
 from src.retrieval.vector_store import StoredChunk
 
@@ -137,10 +138,15 @@ class QuestionAnswerer:
             completion_tokens=resp.completion_tokens,
             model_text=resp.text,
         )
+        # question and answer text are not logged
         logger.info(
             "Answered in %.0f ms (%d prompt + %d completion tokens), %d citations, abstained=%s",
             answer.total_ms, resp.prompt_tokens, resp.completion_tokens,
             len(citations), abstained,
+            extra=fields(event="answer", question_chars=len(question), sources=len(sources),
+                         citations=len(citations), abstained=abstained, warnings=len(warnings),
+                         prompt_tokens=resp.prompt_tokens, completion_tokens=resp.completion_tokens,
+                         total_ms=answer.total_ms, timings_ms=timings),
         )
         for w in warnings:
             logger.warning(w)
@@ -149,7 +155,11 @@ class QuestionAnswerer:
     def _abstain(
         self, question: str, sources: list[StoredChunk], timings: dict[str, float], reason: str
     ) -> Answer:
-        logger.info("Abstaining without calling the LLM: %s", reason)
+        logger.info(
+            "Abstaining without calling the LLM: %s", reason,
+            extra=fields(event="abstain", question_chars=len(question), sources=len(sources),
+                         total_ms=sum(timings.values()), timings_ms=timings),
+        )
         return Answer(
             question=question,
             text=NOT_FOUND,

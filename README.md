@@ -1,213 +1,288 @@
-# DocuMind — Enterprise Document Intelligence Platform
+# DocuMind
 
-A local Retrieval-Augmented Generation (RAG) application: upload business PDFs,
-ask questions in natural language, and get answers grounded in the documents
-with document and page citations — or a clear statement that the documents do
-not contain enough evidence.
+Ask questions about your PDF documents and get answers that cite the document
+and page for every statement. When the documents don't contain the answer,
+DocuMind says so instead of guessing.
 
-All parsing, embedding, storage and inference run **locally**; no document
-content is sent to external APIs.
+Everything runs locally: PDF parsing, embeddings, vector search, reranking
+and the LLM. No document content is sent to an external service.
 
-## Status
+![Answer with citations in the Streamlit UI](docs/images/ui_answer.png)
 
-Proof of concept, built incrementally. Only the items ticked below are
-implemented and tested.
+## What it does
 
-- [x] Milestone 1 — Environment and project setup
-- [x] Milestone 2 — PDF ingestion
-- [x] Milestone 3 — Chunking and embeddings
-- [x] Milestone 4 — Vector storage and basic retrieval
-- [x] Milestone 5 — LLM generation and citations
-- [x] Milestone 6 — Advanced RAG (BM25, hybrid, reranking, file filters)
-- [x] Milestone 7 — Evaluation
-- [x] Milestone 8 — FastAPI and Streamlit
-- [ ] Milestone 9 — Portfolio readiness
+- **Grounded answers with citations.** Every statement points to `[n]`, a
+  passage with a filename and page number.
+- **Refuses when the documents don't cover the question.** Without a valid
+  citation, no answer is shown.
+- **Checks the answer.** Citation numbers that don't exist are removed, and
+  numbers in a cited sentence must appear on the cited page.
+- **Hybrid retrieval.** Semantic search and BM25 keyword search, merged with
+  reciprocal rank fusion and reordered by a cross-encoder.
+- **Document filter.** Limit a question to selected files.
+- **API and UI.** FastAPI with validation and clear error codes, and a
+  Streamlit front end that uses the API.
+- **Measured.** A 30-question evaluation set, automatic answer checks with
+  failure attribution, and a latency benchmark per pipeline stage.
 
-## Stack
+## Results
 
-| Concern | Choice |
-|---|---|
-| Language | Python 3.11 |
-| PDF extraction | PyMuPDF |
-| Embeddings | `nomic-embed-text` via Ollama (768-dim) |
-| LLM | `llama3.2` (3B) via Ollama |
-| Vector database | ChromaDB (local, telemetry disabled) |
-| Keyword search | BM25, own implementation |
-| Reranker | `ms-marco-MiniLM-L-6-v2` cross-encoder via fastembed (ONNX, CPU) |
-| API | FastAPI + Pydantic, served by uvicorn on 127.0.0.1 |
-| UI | Streamlit (usage statistics turned off) |
-| Tests | pytest |
+Measured on the synthetic sample corpus (3 policy PDFs, 9 pages, 21 chunks)
+with `llama3.2` 3B on a laptop CPU. These numbers describe this small corpus
+and question set, not general performance. Details:
+[docs/EVALUATION.md](docs/EVALUATION.md).
 
-## Setup (Windows, PowerShell)
+| Measure | Semantic only | Hybrid + rerank (default) |
+|---|---|---|
+| Retrieval hit@1 / hit@5 (26 answerable questions) | 81% / 96% | 96% / 100% |
+| Answers passing automatic checks | 17 of 29 | 21 of 29 |
+| Required facts present in answers | 82% | 94% |
+| Failures caused by retrieval / generation | 1 / 11 | 0 / 8 |
+| Answerable questions wrongly refused | 1 of 26 | 0 of 26 |
+| Out-of-scope questions refused | 3 of 4 | 3 of 4 |
 
-Prerequisites: Python 3.11+, [Ollama](https://ollama.com), Git.
+Latency, Intel Core i7-8550U (4 cores), 16 GB RAM, CPU only
+(`scripts/measure_latency.py`):
+
+| Stage | Median | p95 |
+|---|---|---|
+| Embed question | 83 ms | 179 ms |
+| Vector search + BM25 | 6 ms | 14 ms |
+| Rerank 20-40 candidates | 0.74 s | 1.23 s |
+| **Retrieval total** (90 calls) | **0.83 s** | **1.39 s** |
+| LLM: read prompt (~1,100 tokens, ~40 tokens/s) | 27.2 s | 31.1 s |
+| LLM: write answer (~7 tokens/s) | 5.6 s | 10.8 s |
+| **Whole question** (5 answers) | **32.6 s** | **41.6 s** |
+
+The first question after Ollama starts takes about 55 s because the model is
+loaded first; it is not included above. Only five answers were timed, so
+the p95 is the slowest of five. Timings vary by a few seconds between runs
+on the same machine.
+
+## How it works
+
+```mermaid
+flowchart LR
+    pdf[/PDF/] --> ingest["Extract text<br/>per page"] --> chunk["Chunks<br/>800 chars, one page each"]
+    chunk --> embed["Embed<br/>nomic-embed-text"] --> chroma[("ChromaDB")]
+    q[/Question/] --> sem["Semantic search"] & kw["BM25"]
+    chroma --> sem
+    sem & kw --> rrf["Rank fusion"] --> rr["Cross-encoder<br/>rerank, top 5"]
+    rr --> llm["llama3.2<br/>numbered sources"] --> check["Citation checks<br/>or refusal"] --> a[/Answer + pages/]
+```
+
+The UI talks to the FastAPI service, which holds the pipeline; Ollama serves
+both models. Component, indexing and request diagrams:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The reasons behind each choice:
+[docs/DECISIONS.md](docs/DECISIONS.md).
+
+## Quick start (Windows, PowerShell)
+
+Prerequisites: Python 3.11+, [Ollama](https://ollama.com), Git. About 2.5 GB
+of disk for the models.
 
 ```powershell
-# 1. Create and populate the virtual environment
+# 1. Virtual environment and packages
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# 2. Pull the local models
+# 2. Local models
 ollama pull llama3.2
 ollama pull nomic-embed-text
 
-# 3. Create local configuration (edit if needed)
+# 3. Settings (edit if needed)
 Copy-Item .env.example .env
 
-# 4. Verify the environment (also downloads the ~80 MB reranker model into models/)
+# 4. Check the setup (also downloads the ~80 MB reranker into models/)
 .\.venv\Scripts\python.exe -m scripts.check_environment
-.\.venv\Scripts\python.exe -m pytest -v
+
+# 5. Index the sample PDFs
+.\.venv\Scripts\python.exe -m scripts.build_index
 ```
 
-If Ollama fails with a CUDA error, keep `OLLAMA_NUM_GPU=0` in `.env` to run
-inference on the CPU.
-
-## Sample corpus
-
-`data/samples/` holds three synthetic policy PDFs for a fictional company
-(Employee Handbook, IT Security Policy, Travel Policy, 3 pages each). They are
-generated from text in `scripts/generate_sample_pdfs.py` and contain deliberate
-cross-references and two conflicts between documents for later evaluation.
+Then start the API and the UI in two terminals:
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.generate_sample_pdfs     # regenerate (deterministic)
-.\.venv\Scripts\python.exe -m scripts.inspect_ingestion --save # ingest + inspect
-.\.venv\Scripts\python.exe -m scripts.inspect_chunks --show 3  # chunk + inspect
-.\.venv\Scripts\python.exe -m scripts.inspect_chunks --embed   # embed + sanity check
-```
-
-## Index and search
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.build_index              # index data/samples into chroma_db/
-.\.venv\Scripts\python.exe -m scripts.build_index --reset      # rebuild from scratch
-.\.venv\Scripts\python.exe -m scripts.query_index "Can I work from home?"
-.\.venv\Scripts\python.exe -m scripts.query_index "..." --mode semantic --no-rerank
-.\.venv\Scripts\python.exe -m scripts.query_index "..." --file travel_policy.pdf
-.\.venv\Scripts\python.exe -m scripts.query_index              # run the fixed question set
-```
-
-`chroma_db/` is local and git-ignored. Each build checks every stored chunk
-against its source page.
-
-Retrieval combines semantic search and BM25 keyword search with reciprocal
-rank fusion, then reorders the candidates with a cross-encoder
-(`RETRIEVAL_MODE`, `RERANKER_MODEL` in `.env`). `--file` limits a search to
-given documents.
-
-## Compare retrieval methods
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.compare_retrieval              # summary + per category
-.\.venv\Scripts\python.exe -m scripts.compare_retrieval --details    # retrieved pages per question
-```
-
-Runs the 30 labelled questions (`data/eval/questions.json`) through six
-methods and reports page-level hit@1, hit@5, all-relevant@5 and MRR.
-`--chunk-size` / `--overlap` test other chunk settings on a temporary index.
-
-## Evaluate answers
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.evaluate_answers --label my-run      # ~15 min on CPU
-.\.venv\Scripts\python.exe -m scripts.evaluate_answers --ids q18,q19       # a few questions
-.\.venv\Scripts\python.exe -m scripts.evaluate_answers --compare "data/eval/results/answers_*.json"
-```
-
-Every question has a reference answer, required facts and an expected
-behaviour (answer, abstain, state a conflict, partial answer, or ask for
-clarification). Answers are checked automatically for the facts, citations
-of the relevant pages, correct abstention and numbers backed by the cited
-page; each failure is marked as a retrieval or a generation failure. A
-review sheet with every answer next to its reference is written for manual
-checking. Results and failure analysis: [docs/EVALUATION.md](docs/EVALUATION.md).
-
-## Run the app
-
-Two terminals, both from the project root. Build the index first (see
-above), or upload PDFs in the UI.
-
-```powershell
-# terminal 1: API (http://127.0.0.1:8000/docs for interactive docs)
+# terminal 1: API, interactive docs at http://127.0.0.1:8000/docs
 .\.venv\Scripts\python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000
 
-# terminal 2: UI (opens on http://127.0.0.1:8501)
+# terminal 2: UI at http://127.0.0.1:8501
 .\.venv\Scripts\python.exe -m streamlit run app/ui.py
 ```
 
+If Ollama fails with a CUDA error, keep `OLLAMA_NUM_GPU=0` in `.env` to run
+on the CPU. On macOS or Linux use `.venv/bin/python` and `cp` instead.
+
+## Using it
+
+### UI
+
+Upload PDFs in the sidebar, ask a question, and optionally limit it to some
+documents. The answer shows its sources, any warnings from the citation
+check, timings, and the passages the model was given with their scores.
+
+![Passages shown to the model, with similarity, BM25 and rerank scores](docs/images/ui_passages.png)
+
+| Filtered to one document | Refusal for an uncovered topic |
+|---|---|
+| ![Question limited to the IT security policy](docs/images/ui_filtered.png) | ![Refusal when the documents don't cover the question](docs/images/ui_abstain.png) |
+
+### API
+
+Interactive documentation is served at `/docs`.
+
+![FastAPI interactive documentation](docs/images/api_docs.png)
+
 | Endpoint | Purpose |
 |---|---|
-| `GET /health` | Ollama reachable, number of documents and chunks, models in use |
+| `GET /health` | Ollama reachable, documents and chunks, models in use |
 | `GET /documents` | Indexed documents with chunk and page counts |
 | `POST /documents` | Upload a PDF (multipart field `file`); indexed immediately |
-| `DELETE /documents/{filename}` | Remove a document from the index |
+| `DELETE /documents/{filename}` | Remove a document and its uploaded file |
 | `POST /search` | Retrieval only: `{"question", "top_k", "filenames"}` |
 | `POST /ask` | Answer with citations: `{"question", "filenames"}` |
 
-Errors return `{"detail": "..."}`: 400 unreadable PDF or no text, 404
-unknown document, 409 same content already indexed under another name,
-413 file too large, 415 not a `.pdf`, 422 invalid request, 503 Ollama or a
-model not available. Uploaded files are checked in a temporary folder and
-kept in `data/raw/` (git-ignored) only after they were indexed.
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/ask -Method Post -ContentType application/json `
+  -Body '{"question": "How many days per week can I work remotely?"}'
+```
 
-Both servers listen on 127.0.0.1 only. They are meant for local use: there
-is no authentication.
+Errors return `{"detail": "..."}`:
 
-## Ask questions from the command line
+| Code | Meaning |
+|---|---|
+| 400 | Unreadable PDF, or no text in it |
+| 404 | Document not in the index |
+| 409 | Same content already indexed under another name |
+| 413 | File larger than `MAX_PDF_SIZE_MB` |
+| 415 | Not a `.pdf` file |
+| 422 | Invalid request (empty or too long question, `top_k` out of range) |
+| 503 | Ollama or a model is not available |
+
+Every response has an `X-Request-ID` header that matches the server log.
+
+### Command line
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.ask "How many vacation days do I get?"
-.\.venv\Scripts\python.exe -m scripts.ask "..." --show-prompt   # also print the prompt sent to the LLM
-.\.venv\Scripts\python.exe -m scripts.ask                        # run the 11 check questions
+.\.venv\Scripts\python.exe -m scripts.ask "..." --show-prompt     # also print the prompt
+.\.venv\Scripts\python.exe -m scripts.query_index "..." --file travel_policy.pdf   # retrieval only
 ```
 
-Answers cite sources as `[n]`, which map to a document and page. If the
-documents don't cover the question, or the model's reply has no valid
-citation, the answer is "I could not find the answer in the provided
-documents." Numbers in a cited sentence are checked against the cited page,
-and mismatches are shown as warnings.
+## Evaluation and benchmarks
 
-On CPU (no GPU used) an answer takes about 20-40 s with `llama3.2`, most of
-it spent reading the ~1,100-token prompt. See `docs/DECISIONS.md` for the
-measured results and known weaknesses.
+```powershell
+.\.venv\Scripts\python.exe -m scripts.compare_retrieval                     # 6 retrieval methods
+.\.venv\Scripts\python.exe -m scripts.evaluate_answers --label my-run       # 30 questions, ~15 min on CPU
+.\.venv\Scripts\python.exe -m scripts.evaluate_answers --compare "data/eval/results/answers_*.json"
+.\.venv\Scripts\python.exe -m scripts.measure_latency                       # stage timings, ~5 min
+.\.venv\Scripts\python.exe -m scripts.measure_latency --log logs/documind.log   # timings from real use
+```
+
+`data/eval/questions.json` has 30 questions in 11 categories (single
+document, paraphrased, exact term, multi-document, conflict, keyword trap,
+out of scope and others), each with the relevant pages, a reference answer,
+the facts an answer must contain and the expected behaviour. Each failed
+answer is attributed to retrieval or generation, and a review sheet with
+every answer next to its reference is written for manual checking.
+
+## Configuration
+
+All settings are in `.env` (see `.env.example` for the full list).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LLM_MODEL`, `EMBEDDING_MODEL` | `llama3.2`, `nomic-embed-text` | Ollama models |
+| `OLLAMA_NUM_GPU` | `0` | GPU layers; empty lets Ollama decide |
+| `RETRIEVAL_MODE` | `hybrid` | `semantic`, `bm25` or `hybrid` |
+| `RERANKER_MODEL` | `Xenova/ms-marco-MiniLM-L-6-v2` | Empty turns reranking off |
+| `RETRIEVAL_TOP_K` | `5` | Passages given to the LLM |
+| `MIN_RELEVANCE_SCORE` | `0.5` | Refuse without calling the LLM below this similarity |
+| `CHUNK_SIZE`, `CHUNK_OVERLAP` | `800`, `150` | Characters |
+| `MAX_PDF_SIZE_MB` | `50` | Upload limit |
+| `LOG_LEVEL`, `LOG_FORMAT`, `LOG_FILE` | `INFO`, `text`, `logs/documind.log` | Console as text or JSON; the file is JSON lines |
+
+## Privacy
+
+| What | Where it goes |
+|---|---|
+| Uploaded PDFs | `data/raw/` on this machine (git-ignored) |
+| Text and embeddings | `chroma_db/` on this machine (git-ignored) |
+| Questions and answers | Ollama on 127.0.0.1; not written to logs |
+| Logs | `logs/` (git-ignored): request paths, status, timings, token counts, filenames |
+| Network | Only model downloads (`ollama pull`, the reranker from Hugging Face, `pip`) |
+
+ChromaDB telemetry, Hugging Face Hub telemetry and Streamlit usage
+statistics are turned off. Both servers listen on 127.0.0.1 only. The PDFs in
+`data/samples/` are synthetic documents about a fictional company, generated
+by `scripts/generate_sample_pdfs.py`.
+
+## Limitations
+
+- **The 3B model is the weak point.** It sometimes cites the wrong passage
+  number, cites numbers that don't exist, or uses one passage when the
+  answer needs two. Both conflict questions in the evaluation fail for this
+  reason. Retrieval caused no failures in the default configuration.
+- **Small evaluation.** 30 questions on 9 pages, written by the same author
+  as the corpus, and also used to choose the configuration. The manual
+  reading of answers was done with the AI assistant that helped build the
+  project and still needs a human review.
+- **Slow on CPU.** About 30 s per answer, not streamed. Questions asked at the
+  same time wait for each other in Ollama.
+- **Text PDFs only.** Scanned pages have no text and are reported, not read.
+  Tables are read as plain text.
+- **Local, single user.** No authentication. The BM25 index lives in the API
+  process, so several workers would each need their own.
+- **Score thresholds don't detect off-topic questions reliably.** The
+  similarity threshold only catches clearly unrelated questions; the
+  citation requirement does the rest.
 
 ## Project layout
 
 ```
-src/config.py                       Central settings (read from .env)
-src/ingestion/pdf_loader.py         PDF validation + raw page-by-page extraction
-src/ingestion/document_processor.py Cleaning, provenance-tagged pages, batch ingestion
-src/chunking/text_chunker.py        Fixed-size chunks with overlap, one page per chunk
-src/embeddings/embedding_model.py   Batched embeddings via Ollama
-src/retrieval/vector_store.py       Persistent ChromaDB collection (cosine)
-src/retrieval/bm25.py               In-memory BM25 keyword index
-src/retrieval/fusion.py             Reciprocal rank fusion
-src/retrieval/reranker.py           Cross-encoder reranking (fastembed)
-src/retrieval/retriever.py          Question -> top-k chunks (semantic, bm25 or hybrid, optional rerank, file filter)
-src/evaluation/retrieval_metrics.py Page-level hit@k, MRR, question set loading
-src/evaluation/answer_metrics.py    Automatic answer checks and failure attribution
-src/indexing.py                     ingest -> chunk -> embed -> store, plus index verification
-src/generation/llm.py               Chat calls to the local LLM via Ollama, with token and timing info
-src/generation/prompts.py           Grounding prompt, source formatting, citation parsing
-src/generation/citation_check.py    Checks numbers in cited sentences against the cited pages
-src/answering.py                    question -> retrieve -> LLM -> checked answer with citations
-src/service.py                      Pipeline behind one object for the API: upload, delete, ask, search, health
-app/api.py                          FastAPI app and error mapping
-app/schemas.py                      Pydantic request and response models
-app/client.py                       HTTP client for the API (used by the UI)
-app/ui.py                           Streamlit UI
-.streamlit/config.toml              Streamlit settings (local only, no usage statistics)
-scripts/check_environment.py        Environment verification
-scripts/generate_sample_pdfs.py     Builds the synthetic corpus
-scripts/inspect_ingestion.py        Prints/saves extracted text for manual review
-scripts/inspect_chunks.py           Chunk stats, embedding run and sanity check
-scripts/build_index.py              Build/rebuild the vector index
-scripts/query_index.py              Search the index from the command line
-scripts/ask.py                      Ask questions, or run the check questions
-scripts/compare_retrieval.py        Compare retrieval methods on the labelled questions
-scripts/evaluate_answers.py         Score answers end to end, compare runs, write review sheets
-data/eval/questions.json            30 questions with relevant pages, reference answers and facts
-docs/EVALUATION.md                  Evaluation results and failure analysis
-tests/                              pytest suite
-docs/DECISIONS.md                   Design decisions and findings
+app/
+  api.py                FastAPI app, request logging, error mapping
+  schemas.py            Pydantic request and response models
+  client.py             HTTP client used by the UI
+  ui.py                 Streamlit UI
+src/
+  config.py             Settings from .env
+  logging_utils.py      Text / JSON logging with request ids
+  service.py            Pipeline behind one object: upload, delete, ask, search, health
+  ingestion/            PDF validation, page text extraction and cleaning
+  chunking/             Fixed-size chunks with overlap, one page per chunk
+  embeddings/           Batched embeddings via Ollama
+  retrieval/            ChromaDB store, BM25, rank fusion, reranker, retriever
+  generation/           LLM client, prompts, citation parsing and checks
+  answering.py          Question -> passages -> LLM -> checked answer
+  indexing.py           Ingest -> chunk -> embed -> store, plus verification
+  evaluation/           Retrieval metrics, answer checks, latency statistics
+scripts/                Build the index, ask, evaluate, benchmark, screenshots
+data/samples/           Synthetic sample PDFs
+data/eval/              Evaluation questions (results are git-ignored)
+docs/                   Architecture, decisions, evaluation, project summary
+tests/                  pytest suite (Ollama not needed for most tests)
 ```
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, indexing and question flow
+- [docs/EVALUATION.md](docs/EVALUATION.md): question set, results, failure analysis
+- [docs/DECISIONS.md](docs/DECISIONS.md): every design decision and what was measured, milestone by milestone
+- [docs/PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md): short explanation, weak points and next steps
+
+## Development
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q                 # full suite; Ollama tests skip if it isn't running
+.\.venv\Scripts\python.exe -m pytest -q -m "not ollama" # without Ollama
+```
+
+Screenshots in `docs/images/` are taken with
+`scripts/take_screenshots.py` (needs `requirements-dev.txt`) against an
+index of the sample PDFs only.
+
+Built in nine milestones, each tested before the next: environment, PDF
+ingestion, chunking and embeddings, vector store, generation with
+citations, hybrid retrieval and reranking, evaluation, API and UI, and
+portfolio readiness.

@@ -9,6 +9,9 @@ Interactive docs: http://127.0.0.1:8000/docs
 from __future__ import annotations
 
 import logging
+import re
+import time
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -35,12 +38,16 @@ from src.answering import Answer
 from src.embeddings.embedding_model import EmbeddingError
 from src.generation.llm import LLMError
 from src.ingestion.pdf_loader import PDFLoadError
-from src.logging_utils import setup_logging
+from src.logging_utils import fields, request_id, setup_logging
 from src.retrieval.reranker import RerankerError
 from src.retrieval.vector_store import StoredChunk, VectorStoreError
 from src.service import DocumentNotFound, DocuMindService, UploadError
 
 logger = logging.getLogger(__name__)
+
+_REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# polled by the UI on every page refresh
+_QUIET_PATHS = {"/health", "/documents"}
 
 ERRORS = {
     400: {"model": ErrorResponse, "description": "Invalid or unreadable PDF"},
@@ -62,14 +69,14 @@ def create_app(service: DocuMindService | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if getattr(app.state, "service", None) is None:
-            setup_logging("INFO")
+            setup_logging()
             logger.info("Loading DocuMind service")
             app.state.service = DocuMindService.from_settings()
         yield
 
     app = FastAPI(
         title="DocuMind API",
-        version="0.8.0",
+        version="0.9.0",
         description="Ask questions about your PDF documents. Answers cite document and page, "
                     "and say so when the documents don't contain the answer. Everything runs locally.",
         lifespan=lifespan,
@@ -78,6 +85,34 @@ def create_app(service: DocuMindService | None = None) -> FastAPI:
 
     def get_service(request: Request) -> DocuMindService:
         return request.app.state.service
+
+    @app.middleware("http")
+    async def log_requests(request: Request, call_next):
+        # reuse the caller's id if it is safe to log, otherwise make one
+        incoming = request.headers.get("x-request-id", "")
+        rid = incoming if _REQUEST_ID.fullmatch(incoming) else uuid.uuid4().hex[:12]
+        token = request_id.set(rid)
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception("Unhandled error", extra=fields(
+                event="request", method=request.method, path=request.url.path, status=500,
+                duration_ms=(time.perf_counter() - start) * 1000))
+            response = _error(500, f"Internal error, see the server log (request id {rid})")
+        else:
+            duration = (time.perf_counter() - start) * 1000
+            code = response.status_code
+            level = logging.ERROR if code >= 500 else logging.WARNING if code >= 400 else logging.INFO
+            if level == logging.INFO and request.method == "GET" and request.url.path in _QUIET_PATHS:
+                level = logging.DEBUG
+            logger.log(level, "%s %s -> %d in %.0f ms", request.method, request.url.path, code, duration,
+                       extra=fields(event="request", method=request.method, path=request.url.path,
+                                    status=code, duration_ms=duration))
+        finally:
+            request_id.reset(token)
+        response.headers["X-Request-ID"] = rid
+        return response
 
     # error mapping
 

@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from src.config import Settings, settings
+from src.logging_utils import fields
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.fusion import reciprocal_rank_fusion
 from src.retrieval.vector_store import StoredChunk, VectorStore
@@ -105,7 +106,9 @@ class Retriever:
         results = results[:k]
         self.last_timings = timings
         logger.info(
-            "Retrieved %d chunks with %s in %.0f ms", len(results), self.description, sum(timings.values())
+            "Retrieved %d chunks with %s in %.0f ms", len(results), self.description, sum(timings.values()),
+            extra=fields(event="retrieve", mode=self.description, results=len(results),
+                         filtered=bool(filenames), total_ms=sum(timings.values()), timings_ms=timings),
         )
         return results
 

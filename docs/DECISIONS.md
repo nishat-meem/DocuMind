@@ -393,3 +393,62 @@ Full results and failure analysis: [EVALUATION.md](EVALUATION.md).
 - Concurrent questions queue in Ollama.
 - Indexing runs inside the request; a large PDF holds the request open until
   it is embedded.
+
+## Milestone 9 - Portfolio readiness
+
+### Decisions
+
+| Decision | Why |
+|---|---|
+| Console logs as text or JSON (`LOG_FORMAT`), log file always JSON lines (`LOG_FILE`, rotated at 5 MB) | Text is easier to read while developing; JSON lines can be filtered and summarised by a script. |
+| Structured fields passed with `extra=fields(...)` on the existing log calls | Each pipeline event (`retrieve`, `answer`, `abstain`, `document_added`, `document_removed`) carries its stage timings and token counts without a logging library. |
+| Request id per API call, kept in a context variable and returned as `X-Request-ID` | The request log line and the pipeline events inside it can be matched, including those logged from the worker thread. A caller's id is reused only if it is 1-64 letters, digits, `-` or `_`, so it can't inject log lines. |
+| Question and answer text are not logged; only the question length | Questions can be as sensitive as the documents. A test checks that neither appears in the log. |
+| `GET /health` and `GET /documents` logged at DEBUG | The UI calls both on every page refresh. |
+| Unhandled errors return 500 with the request id and no internal details; the stack trace goes to the log | Callers get something to report, without seeing internals. |
+| uvicorn's access log replaced by the API's request log | Same information plus duration and request id, in the same format. |
+| `scripts/measure_latency.py` with nearest-rank median and p95 per stage | Every reported value is a measured one. The first call (model loading) is reported separately. The warm-up uses a question that is not timed: in a first attempt the warm-up and the first timed question were the same, Ollama answered it from its prompt cache in 5.4 s, and the statistics were wrong. |
+| `--log` mode summarises the JSON log | Timings from real use, not only from the benchmark. |
+| Benchmark and screenshots run against an index of the sample PDFs only | The working index can contain private uploads. They must not appear in published numbers or images, and the evaluation corpus stays fixed. |
+| Screenshots with Playwright driving the installed Edge (`requirements-dev.txt`) | Reproducible and no browser download. The script unloads the LLM and warms it up with an unrelated question first, because a cached prompt made one answer look six times faster than normal. |
+| Streamlit toolbar set to minimal | Hides the Deploy button, which points to Streamlit's cloud hosting. |
+| README rewritten around results, setup and limitations; architecture and project summary in separate documents | A reader sees what the project does and how well it works before the setup details. |
+
+### Privacy review
+
+- Every file ever committed: code, docs, the question set and the three
+  synthetic PDFs (their metadata names the fictional company and says
+  "Synthetic demonstration document").
+- No secrets, keys or personal paths in tracked files.
+- Git-ignored: `.env`, `data/raw/`, `data/processed/`, `chroma_db/`,
+  `models/`, `data/eval/results/`, `logs/`, `plan.mv`.
+- Telemetry off for ChromaDB, Hugging Face Hub and Streamlit. The code makes
+  no network calls except to Ollama on 127.0.0.1 and the one-time reranker
+  download.
+- Commits carry the author's e-mail address, which becomes public when the
+  repository is pushed.
+
+### Latency (Intel Core i7-8550U, 16 GB, CPU only, sample index)
+
+| Stage | Median | p95 |
+|---|---|---|
+| Retrieval, 90 calls | 0.83 s | 1.39 s |
+| of which reranking | 0.74 s | 1.23 s |
+| LLM reading the prompt (~1,100 tokens) | 27.2 s | 31.1 s |
+| LLM writing the answer | 5.6 s | 10.8 s |
+| Whole question, 5 answers | 32.6 s | 41.6 s |
+| First question after loading the model | 55 s | |
+
+- The LLM takes about 97% of the time per question; reading the prompt is
+  the largest part. Shorter prompts (fewer or smaller passages) or a GPU
+  would help most.
+- The reranker is about 90% of retrieval time.
+- Prompt reading ran at ~40 tokens/s in this run and ~46 tokens/s in an
+  earlier one; totals vary by a few seconds between runs.
+
+### Known limitations (Milestone 9)
+
+- Only five answers were timed, so the p95 is the slowest of five.
+- Timings are from one laptop.
+- The passages screenshot shows only the first passage; the page scrolls
+  inside Streamlit's container.

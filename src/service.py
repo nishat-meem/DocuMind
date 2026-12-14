@@ -21,6 +21,7 @@ from src.config import Settings, settings
 from src.embeddings.embedding_model import OllamaEmbedder
 from src.generation.llm import OllamaLLM
 from src.indexing import index_document
+from src.logging_utils import fields
 from src.ingestion.document_processor import ingest_file
 from src.retrieval.retriever import Embedder, Retriever, build_retriever
 from src.retrieval.vector_store import StoredChunk, VectorStore
@@ -170,9 +171,11 @@ class DocuMindService:
                 shutil.copyfile(path, self.upload_dir / name)
                 self.retriever.refresh()
 
-        logger.info("Added %s (%d chunks, %d replaced)", name, added, removed)
-        return AddResult(doc.doc_id, name, doc.page_count, list(doc.empty_pages), added, removed,
-                         time.perf_counter() - start)
+        seconds = time.perf_counter() - start
+        logger.info("Added %s (%d chunks, %d replaced)", name, added, removed,
+                    extra=fields(event="document_added", filename=name, pages=doc.page_count,
+                                 chunks=added, replaced=removed, bytes=len(data), total_ms=seconds * 1000))
+        return AddResult(doc.doc_id, name, doc.page_count, list(doc.empty_pages), added, removed, seconds)
 
     def remove_document(self, filename: str) -> int:
         """Remove a document from the index (and its uploaded file). Returns chunks removed."""
@@ -184,7 +187,8 @@ class DocuMindService:
             if uploaded.is_file():
                 uploaded.unlink()
             self.retriever.refresh()
-        logger.info("Removed %s (%d chunks)", filename, removed)
+        logger.info("Removed %s (%d chunks)", filename, removed,
+                    extra=fields(event="document_removed", filename=filename, chunks=removed))
         return removed
 
     def _check_filenames(self, filenames: Sequence[str] | None) -> list[str] | None:
