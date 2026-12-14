@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 import time
 from collections import defaultdict
 from dataclasses import asdict
@@ -27,6 +28,7 @@ from pathlib import Path
 from src.config import PROJECT_ROOT, settings
 from src.embeddings.embedding_model import EmbeddingError, OllamaEmbedder
 from src.evaluation.retrieval_metrics import QuestionResult, load_questions, summarize
+from src.indexing import index_directory
 from src.logging_utils import setup_logging
 from src.retrieval.reranker import CrossEncoderReranker, RerankerError
 from src.retrieval.retriever import Retriever
@@ -116,20 +118,34 @@ def main() -> int:
     parser.add_argument("--no-rerank", action="store_true", help="skip the reranker methods")
     parser.add_argument("--details", action="store_true", help="show retrieved pages per question")
     parser.add_argument("--save", type=Path, help="write per-question results to this JSON file")
+    parser.add_argument("--chunk-size", type=int,
+                        help="index the sample PDFs into a temporary store with this chunk size")
+    parser.add_argument("--overlap", type=int, help="chunk overlap for the temporary store")
     args = parser.parse_args()
 
     setup_logging("WARNING")
     questions = load_questions(args.questions)
+    embedder = OllamaEmbedder.from_settings()
+    temp_dir = None
     try:
-        store = VectorStore(settings.chroma_dir, settings.chroma_collection, settings.embedding_model)
-    except VectorStoreError as exc:
+        if args.chunk_size or args.overlap is not None:
+            size = args.chunk_size or settings.chunk_size
+            overlap = settings.chunk_overlap if args.overlap is None else args.overlap
+            # throwaway index so chroma_db/ is never touched
+            temp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+            store = VectorStore(Path(temp_dir.name), "eval_chunks", settings.embedding_model)
+            report = index_directory(settings.sample_data_dir, embedder, store, size, overlap,
+                                     settings.max_pdf_size_mb)
+            print(f"Temporary index: chunk size {size}, overlap {overlap}, {report.total_chunks} chunks")
+        else:
+            store = VectorStore(settings.chroma_dir, settings.chroma_collection, settings.embedding_model)
+    except (VectorStoreError, EmbeddingError, ValueError) as exc:
         print(f"[FAIL] {exc}")
         return 1
     if store.count() == 0:
         print("The index is empty. Run: .\\.venv\\Scripts\\python.exe -m scripts.build_index")
         return 1
 
-    embedder = OllamaEmbedder.from_settings()
     print(f"{len(questions)} questions, {store.count()} chunks, top-{args.top_k}, "
           f"{settings.retrieval_candidates} candidates per method for fusion/reranking")
 

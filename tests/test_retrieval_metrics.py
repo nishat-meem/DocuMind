@@ -32,6 +32,31 @@ def test_question_file_labels_point_at_real_pages():
     assert any(not q.answerable for q in questions)
 
 
+def test_scored_questions_have_facts_and_references():
+    for q in load_questions(QUESTIONS_FILE):
+        assert q.reference, q.id
+        if q.behaviour in ("answer", "conflict", "partial"):
+            assert q.facts, q.id
+        if q.behaviour == "conflict":
+            assert len(q.relevant) >= 2, q.id
+
+
+@pytest.mark.parametrize(
+    "item, message",
+    [
+        ({"id": "q1", "category": "c", "question": "?", "relevant": [], "behaviour": "guess"}, "unknown behaviour"),
+        ({"id": "q1", "category": "c", "question": "?", "relevant": [["a.pdf", 1]], "behaviour": "abstain"},
+         "abstain"),
+        ({"id": "q1", "category": "c", "question": "?", "relevant": [], "behaviour": "answer"}, "abstain"),
+    ],
+)
+def test_inconsistent_questions_are_rejected(tmp_path, item, message):
+    path = tmp_path / "q.json"
+    path.write_text(json.dumps({"questions": [item]}), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_questions(path)
+
+
 def test_duplicate_ids_are_rejected(tmp_path):
     path = tmp_path / "q.json"
     item = {"id": "q1", "category": "c", "question": "?", "relevant": []}

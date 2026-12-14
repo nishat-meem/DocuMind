@@ -324,3 +324,31 @@ the reranker), against ~34 s for the LLM.
 - Page headers and footers are part of the chunk text. In one answer the
   model called a source "The Synthetic demonstration document", taken from
   the footer.
+
+## Milestone 7 - Evaluation
+
+Full results and failure analysis: [EVALUATION.md](EVALUATION.md).
+
+### Decisions
+
+| Decision | Why |
+|---|---|
+| Question set extended to 30, with reference answers, required facts and an expected behaviour (answer, abstain, conflict, partial, clarify) | Lets answers be scored automatically and the expected behaviour be explicit. Loading rejects inconsistent entries (e.g. an "abstain" question with relevant pages). |
+| Automatic string and page checks instead of an LLM judge or RAGAS | Every verdict can be explained. The only local judge would be the 3B model under test, and RAGAS would add LangChain. |
+| Each failure attributed to retrieval or generation | Shows where to improve. In the default configuration all remaining failures are generation failures. |
+| Review sheet per run (`review_<label>.md`) | The automatic checks miss things; the sheet puts every answer next to its reference for manual review. |
+| Raw results in `data/eval/results/` are git-ignored; the summary lives in `docs/EVALUATION.md` | Results can be regenerated; the report is what readers need. |
+| `SOURCE_ORDER` setting (score or document) | Tested whether grouping passages by document helps the model with conflicts. Mixed result, default unchanged (see EVALUATION.md). |
+| `compare_retrieval --chunk-size/--overlap` builds a temporary index | Chunking can be compared without touching `chroma_db/`. |
+
+### Key results (default configuration: hybrid + rerank, 800/150 chunks, top-5)
+
+| Measure | Result |
+|---|---|
+| Retrieval hit@1 / hit@5 (26 answerable) | 96% / 100% |
+| Answers passing automatic checks | 21 of 29 scored (72%) |
+| Fact recall | 94% |
+| Out-of-scope questions refused | 3 of 4 (the 4th answer says the topic is not covered, but cites a passage) |
+| Answerable questions refused | 0 of 26 |
+| Failures caused by retrieval | 0 |
+| Median time per question (CPU) | 27.6 s |

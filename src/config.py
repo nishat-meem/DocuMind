@@ -57,6 +57,7 @@ class Settings:
     llm_timeout_s: float
     # skip the LLM and abstain when the best retrieved chunk scores below this
     min_relevance_score: float
+    source_order: str  # order of passages in the prompt: score or document
 
     def ollama_options(self) -> dict:
         """Extra options to send with each Ollama request."""
@@ -93,6 +94,7 @@ def load_settings() -> Settings:
         llm_max_tokens=int(os.getenv("LLM_MAX_TOKENS", "400")),
         llm_timeout_s=float(os.getenv("LLM_TIMEOUT_S", "300")),
         min_relevance_score=float(os.getenv("MIN_RELEVANCE_SCORE", "0.5")),
+        source_order=os.getenv("SOURCE_ORDER", "score"),
     )
 
 

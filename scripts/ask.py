@@ -173,7 +173,8 @@ def main() -> int:
     except RerankerError as exc:
         print(f"[FAIL] {exc}")
         return 1
-    qa = QuestionAnswerer(retriever, OllamaLLM.from_settings(), args.top_k, settings.min_relevance_score)
+    qa = QuestionAnswerer(retriever, OllamaLLM.from_settings(), args.top_k, settings.min_relevance_score,
+                          settings.source_order)
     print(f"LLM: {settings.llm_model}   retrieval: {retriever.description}, top-{args.top_k}   "
           f"min similarity: {settings.min_relevance_score}")
     try:

@@ -124,6 +124,23 @@ def test_truncated_reply_gives_warning(retriever):
     assert "answer was cut off at the token limit" in answer.warnings
 
 
+def test_document_order_groups_sources_and_keeps_citations_consistent(retriever):
+    llm = FakeLLM("Fact [1].")
+    qa = QuestionAnswerer(retriever, llm, top_k=5, min_score=0.0, source_order="document")
+    answer = qa.answer("password hotel leave")
+
+    keys = [(s.filename, s.page_number, s.chunk_index) for s in answer.sources]
+    assert keys == sorted(keys)
+    # [1] in the prompt is the first source in the new order
+    assert llm.prompts[0].index(answer.sources[0].text) < llm.prompts[0].index(answer.sources[1].text)
+    assert answer.citations[0].chunk_id == answer.sources[0].chunk_id
+
+
+def test_unknown_source_order_rejected(retriever):
+    with pytest.raises(ValueError):
+        QuestionAnswerer(retriever, FakeLLM("x"), source_order="random")
+
+
 def test_cited_pages_are_unique_and_ordered(retriever):
     answer = _qa(retriever, "A [2]. B [1]. C [2].")[0].answer(QUESTION)
     expected = []

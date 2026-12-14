@@ -19,7 +19,7 @@ implemented and tested.
 - [x] Milestone 4 — Vector storage and basic retrieval
 - [x] Milestone 5 — LLM generation and citations
 - [x] Milestone 6 — Advanced RAG (BM25, hybrid, reranking, file filters)
-- [ ] Milestone 7 — Evaluation
+- [x] Milestone 7 — Evaluation
 - [ ] Milestone 8 — FastAPI and Streamlit
 - [ ] Milestone 9 — Portfolio readiness
 
@@ -100,9 +100,25 @@ given documents.
 .\.venv\Scripts\python.exe -m scripts.compare_retrieval --details    # retrieved pages per question
 ```
 
-Runs 27 labelled questions (`data/eval/questions.json`) through six methods
-and reports page-level hit@1, hit@5, all-relevant@5 and MRR. Latest results
-are in `docs/DECISIONS.md`.
+Runs the 30 labelled questions (`data/eval/questions.json`) through six
+methods and reports page-level hit@1, hit@5, all-relevant@5 and MRR.
+`--chunk-size` / `--overlap` test other chunk settings on a temporary index.
+
+## Evaluate answers
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_answers --label my-run      # ~15 min on CPU
+.\.venv\Scripts\python.exe -m scripts.evaluate_answers --ids q18,q19       # a few questions
+.\.venv\Scripts\python.exe -m scripts.evaluate_answers --compare "data/eval/results/answers_*.json"
+```
+
+Every question has a reference answer, required facts and an expected
+behaviour (answer, abstain, state a conflict, partial answer, or ask for
+clarification). Answers are checked automatically for the facts, citations
+of the relevant pages, correct abstention and numbers backed by the cited
+page; each failure is marked as a retrieval or a generation failure. A
+review sheet with every answer next to its reference is written for manual
+checking. Results and failure analysis: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## Ask questions
 
@@ -136,6 +152,7 @@ src/retrieval/fusion.py             Reciprocal rank fusion
 src/retrieval/reranker.py           Cross-encoder reranking (fastembed)
 src/retrieval/retriever.py          Question -> top-k chunks (semantic, bm25 or hybrid, optional rerank, file filter)
 src/evaluation/retrieval_metrics.py Page-level hit@k, MRR, question set loading
+src/evaluation/answer_metrics.py    Automatic answer checks and failure attribution
 src/indexing.py                     ingest -> chunk -> embed -> store, plus index verification
 src/generation/llm.py               Chat calls to the local LLM via Ollama, with token and timing info
 src/generation/prompts.py           Grounding prompt, source formatting, citation parsing
@@ -149,7 +166,9 @@ scripts/build_index.py              Build/rebuild the vector index
 scripts/query_index.py              Search the index from the command line
 scripts/ask.py                      Ask questions, or run the check questions
 scripts/compare_retrieval.py        Compare retrieval methods on the labelled questions
-data/eval/questions.json            Labelled questions (relevant pages per question)
+scripts/evaluate_answers.py         Score answers end to end, compare runs, write review sheets
+data/eval/questions.json            30 questions with relevant pages, reference answers and facts
+docs/EVALUATION.md                  Evaluation results and failure analysis
 tests/                              pytest suite
 docs/DECISIONS.md                   Design decisions and findings
 ```

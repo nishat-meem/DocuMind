@@ -21,6 +21,8 @@ from src.retrieval.vector_store import StoredChunk
 
 logger = logging.getLogger(__name__)
 
+SOURCE_ORDERS = ("score", "document")
+
 
 @dataclass(frozen=True)
 class Citation:
@@ -65,11 +67,16 @@ class QuestionAnswerer:
         llm: OllamaLLM,
         top_k: int = 5,
         min_score: float = 0.5,
+        source_order: str = "score",
     ) -> None:
+        if source_order not in SOURCE_ORDERS:
+            raise ValueError(f"source_order must be one of {SOURCE_ORDERS}")
         self.retriever = retriever
         self.llm = llm
         self.top_k = top_k
         self.min_score = min_score
+        # "score": best passage first. "document": grouped by file, then page order.
+        self.source_order = source_order
 
     def answer(self, question: str, filenames: Sequence[str] | None = None) -> Answer:
         sources = self.retriever.retrieve(question, self.top_k, filenames)
@@ -84,6 +91,8 @@ class QuestionAnswerer:
                       f"below the {self.min_score:.2f} threshold")
             return self._abstain(question, sources, timings, reason)
 
+        if self.source_order == "document":
+            sources = sorted(sources, key=lambda s: (s.filename, s.page_number, s.chunk_index))
         resp = self.llm.chat(SYSTEM_PROMPT, build_user_prompt(question, sources))
         timings["llm_ms"] = resp.duration_ms
         timings["llm_prompt_ms"] = resp.prompt_ms  # parts of llm_ms, not extra time

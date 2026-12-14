@@ -15,12 +15,19 @@ from pathlib import Path
 Page = tuple[str, int]
 
 
+BEHAVIOURS = ("answer", "abstain", "conflict", "partial", "clarify")
+
+
 @dataclass(frozen=True)
 class EvalQuestion:
     id: str
     category: str
     question: str
     relevant: frozenset[Page]
+    behaviour: str = "answer"
+    reference: str = ""
+    # each inner tuple lists alternatives; one of them must appear in the answer
+    facts: tuple[tuple[str, ...], ...] = ()
 
     @property
     def answerable(self) -> bool:
@@ -30,12 +37,25 @@ class EvalQuestion:
 def load_questions(path: str | Path) -> list[EvalQuestion]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     questions = [
-        EvalQuestion(q["id"], q["category"], q["question"], frozenset((f, int(p)) for f, p in q["relevant"]))
+        EvalQuestion(
+            id=q["id"],
+            category=q["category"],
+            question=q["question"],
+            relevant=frozenset((f, int(p)) for f, p in q["relevant"]),
+            behaviour=q.get("behaviour", "answer" if q["relevant"] else "abstain"),
+            reference=q.get("reference", ""),
+            facts=tuple(tuple(alternatives) for alternatives in q.get("facts", [])),
+        )
         for q in data["questions"]
     ]
     ids = [q.id for q in questions]
     if len(ids) != len(set(ids)):
         raise ValueError(f"duplicate question ids in {path}")
+    for q in questions:
+        if q.behaviour not in BEHAVIOURS:
+            raise ValueError(f"{q.id}: unknown behaviour '{q.behaviour}'")
+        if (q.behaviour == "abstain") == q.answerable:
+            raise ValueError(f"{q.id}: 'abstain' questions must have no relevant pages, and only those")
     return questions
 
 
