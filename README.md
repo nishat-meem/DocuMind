@@ -16,7 +16,7 @@ implemented and tested.
 - [x] Milestone 1 — Environment and project setup
 - [x] Milestone 2 — PDF ingestion
 - [x] Milestone 3 — Chunking and embeddings
-- [ ] Milestone 4 — Vector storage and basic retrieval
+- [x] Milestone 4 — Vector storage and basic retrieval
 - [ ] Milestone 5 — LLM generation and citations
 - [ ] Milestone 6 — Advanced RAG (BM25, hybrid, reranking)
 - [ ] Milestone 7 — Evaluation
@@ -72,6 +72,18 @@ cross-references and two conflicts between documents for later evaluation.
 .\.venv\Scripts\python.exe -m scripts.inspect_chunks --embed   # embed + sanity check
 ```
 
+## Index and search
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.build_index              # index data/samples into chroma_db/
+.\.venv\Scripts\python.exe -m scripts.build_index --reset      # rebuild from scratch
+.\.venv\Scripts\python.exe -m scripts.query_index "Can I work from home?"
+.\.venv\Scripts\python.exe -m scripts.query_index              # run the fixed question set
+```
+
+`chroma_db/` is local and git-ignored. Each build checks every stored chunk
+against its source page.
+
 ## Project layout
 
 ```
@@ -80,10 +92,15 @@ src/ingestion/pdf_loader.py         PDF validation + raw page-by-page extraction
 src/ingestion/document_processor.py Cleaning, provenance-tagged pages, batch ingestion
 src/chunking/text_chunker.py        Fixed-size chunks with overlap, one page per chunk
 src/embeddings/embedding_model.py   Batched embeddings via Ollama
+src/retrieval/vector_store.py       Persistent ChromaDB collection (cosine)
+src/retrieval/retriever.py          Question -> top-k chunks with scores and timings
+src/indexing.py                     ingest -> chunk -> embed -> store, plus index verification
 scripts/check_environment.py        Environment verification
 scripts/generate_sample_pdfs.py     Builds the synthetic corpus
 scripts/inspect_ingestion.py        Prints/saves extracted text for manual review
 scripts/inspect_chunks.py           Chunk stats, embedding run and sanity check
+scripts/build_index.py              Build/rebuild the vector index
+scripts/query_index.py              Search the index from the command line
 tests/                              pytest suite
 docs/DECISIONS.md                   Design decisions and findings
 ```

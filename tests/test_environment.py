@@ -11,19 +11,7 @@ import pytest
 
 from scripts import check_environment as env
 from src.config import PROJECT_ROOT, load_settings
-
-
-def _ollama_available() -> bool:
-    try:
-        import ollama
-
-        ollama.Client(host=load_settings().ollama_host).list()
-        return True
-    except Exception:
-        return False
-
-
-requires_ollama = pytest.mark.skipif(not _ollama_available(), reason="Ollama server not reachable")
+from tests.helpers import requires_ollama
 
 
 def test_settings_paths_are_absolute_and_inside_project():

@@ -37,6 +37,8 @@ class Settings:
     sample_data_dir: Path
     processed_data_dir: Path
     chroma_dir: Path
+    chroma_collection: str
+    retrieval_top_k: int
     max_pdf_size_mb: int
     chunk_size: int  # characters
     chunk_overlap: int
@@ -60,6 +62,8 @@ def load_settings() -> Settings:
         sample_data_dir=_resolve_path("SAMPLE_DATA_DIR", "data/samples"),
         processed_data_dir=_resolve_path("PROCESSED_DATA_DIR", "data/processed"),
         chroma_dir=_resolve_path("CHROMA_DIR", "chroma_db"),
+        chroma_collection=os.getenv("CHROMA_COLLECTION", "documind_chunks"),
+        retrieval_top_k=int(os.getenv("RETRIEVAL_TOP_K", "5")),
         max_pdf_size_mb=int(os.getenv("MAX_PDF_SIZE_MB", "50")),
         chunk_size=int(os.getenv("CHUNK_SIZE", "800")),
         chunk_overlap=int(os.getenv("CHUNK_OVERLAP", "150")),

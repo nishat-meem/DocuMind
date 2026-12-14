@@ -106,3 +106,54 @@ Corpus: 3 PDFs, 9 pages, 21 chunks (231-800 chars, mean 706). Embedding on CPU:
 
 - Fixed-size chunks can start or end mid-sentence (visible in the output).
 - Running page headers and footers end up in the first/last chunk of each page.
+
+## 2026-12-14 — Milestone 4: vector storage and retrieval
+
+| Decision | Reason |
+|---|---|
+| ChromaDB `PersistentClient` in `chroma_db/`, cosine space, telemetry off | Local, on-disk, no server process. Cosine matches how the embeddings are compared. |
+| `embedding_function=None` on the collection | Chroma otherwise attaches its own default model (MiniLM, downloaded on first use). With `None`, adding text without our vectors raises an error instead of silently mixing models. |
+| Embedding model name stored in collection metadata and checked on open | Vectors from different models are not comparable. Switching models now fails with a "rebuild with --reset" message instead of returning meaningless results. |
+| Upsert keyed by chunk ID; re-indexing replaces by filename and doc_id | Re-running is idempotent (verified: 21 chunks replaced, total stays 21). An edited PDF gets a new doc_id; its old chunks are removed via the filename. |
+| New embeddings are computed before old chunks are deleted | If Ollama fails mid-run, the existing index is kept (tested). |
+| `verify_index` after every build | Compares each stored chunk's text with the source page at its stored offsets, and checks doc ID, filename and page number. |
+| `Retriever` records embed and search time per query | Groundwork for latency logging. |
+| Store and indexing tests use a hashing bag-of-words `FakeEmbedder` | Fast, deterministic tests without Ollama; one integration test uses the real model. |
+| Metadata filters not added yet | Planned with hybrid search (Milestone 6). |
+
+### Measurement: fixed question set (same 7 questions as Milestone 3)
+
+| Metric | Result |
+|---|---|
+| Expected page at rank 1 | 6/7 |
+| Expected page within top 5 | 7/7 |
+| Retrieval latency (embed + search), median | ~50 ms |
+| First query | ~2.1 s (Ollama loads the embedding model) |
+| Index build, 3 PDFs / 21 chunks | ~8-9 s on CPU |
+
+Scores are identical to the in-memory dot products from Milestone 3, which
+confirms Chroma's cosine ranking matches our own similarity calculation.
+The "travel receipts" question is still rank 2 (see Milestone 3).
+
+### Finding: similarity search never returns "nothing"
+
+Top-1 scores for questions the corpus cannot answer:
+
+| Question | Top-1 score |
+|---|---|
+| "What pension plan does the company offer?" | 0.601 |
+| "Is there a dress code?" | 0.592 |
+| "What is the capital of France?" | 0.521 |
+
+Correct top-1 hits on the question set scored 0.686-0.779. There is a gap,
+but it is narrow and measured on very few questions, so a similarity
+threshold alone is not a reliable abstention mechanism. Abstention should
+be handled mainly by the grounded generation prompt (Milestone 5), with a
+threshold at most as an additional guard, tuned on the evaluation set.
+
+### Known limitations (retrieval)
+
+- Documents removed from the folder stay in the index until `--reset`.
+- Filename is treated as document identity: two different files with the
+  same name in different folders would replace each other.
+- Pure semantic search; keyword matches are not used yet.

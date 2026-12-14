@@ -8,7 +8,7 @@ import ollama
 import pytest
 
 from src.embeddings.embedding_model import EmbeddingError, OllamaEmbedder, dot
-from tests.test_environment import requires_ollama
+from tests.helpers import requires_ollama
 
 
 class FakeClient:
