@@ -1,4 +1,4 @@
-# DocuMind
+# DocuMind - Enterprise Document Intelligence Platform
 
 Ask questions about your PDF documents and get answers that cite the document
 and page for every statement. When the documents don't contain the answer,
