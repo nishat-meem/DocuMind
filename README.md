@@ -15,7 +15,7 @@ implemented and tested.
 
 - [x] Milestone 1 — Environment and project setup
 - [x] Milestone 2 — PDF ingestion
-- [ ] Milestone 3 — Chunking and embeddings
+- [x] Milestone 3 — Chunking and embeddings
 - [ ] Milestone 4 — Vector storage and basic retrieval
 - [ ] Milestone 5 — LLM generation and citations
 - [ ] Milestone 6 — Advanced RAG (BM25, hybrid, reranking)
@@ -68,6 +68,8 @@ cross-references and two conflicts between documents for later evaluation.
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.generate_sample_pdfs     # regenerate (deterministic)
 .\.venv\Scripts\python.exe -m scripts.inspect_ingestion --save # ingest + inspect
+.\.venv\Scripts\python.exe -m scripts.inspect_chunks --show 3  # chunk + inspect
+.\.venv\Scripts\python.exe -m scripts.inspect_chunks --embed   # embed + sanity check
 ```
 
 ## Project layout
@@ -76,9 +78,12 @@ cross-references and two conflicts between documents for later evaluation.
 src/config.py                       Central settings (read from .env)
 src/ingestion/pdf_loader.py         PDF validation + raw page-by-page extraction
 src/ingestion/document_processor.py Cleaning, provenance-tagged pages, batch ingestion
+src/chunking/text_chunker.py        Fixed-size chunks with overlap, one page per chunk
+src/embeddings/embedding_model.py   Batched embeddings via Ollama
 scripts/check_environment.py        Environment verification
 scripts/generate_sample_pdfs.py     Builds the synthetic corpus
 scripts/inspect_ingestion.py        Prints/saves extracted text for manual review
+scripts/inspect_chunks.py           Chunk stats, embedding run and sanity check
 tests/                              pytest suite
 docs/DECISIONS.md                   Design decisions and findings
 ```

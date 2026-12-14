@@ -64,3 +64,45 @@ would not match. NFKC normalisation removes all of them (0 in cleaned output).
 - Tables and multi-column layouts are extracted as plain text in reading order
   (`sort=True`); not yet tested on such documents.
 - Only tested on the synthetic corpus and generated edge-case PDFs.
+
+## 2026-12-14 — Milestone 3: chunking and embeddings
+
+| Decision | Reason |
+|---|---|
+| Fixed-size chunks in characters (800, overlap 150), cut at whitespace | Simple baseline, no tokenizer dependency. ~4 chars per token in English, so a chunk is ~200 tokens, well inside nomic-embed-text's 2048-token context. Sizes are in `.env` for later experiments. |
+| Chunks never cross page boundaries | Each chunk has exactly one page number, so citations stay exact. Cost: a sentence running across a page break is split. |
+| Deterministic chunk IDs `<doc_id>-p<page>-c<index>` | Re-ingesting a document overwrites its chunks instead of duplicating them. |
+| Chunk stores `start_char`/`end_char` in the cleaned page text | Lets us show or highlight the exact source passage later. |
+| Embeddings via Ollama `/api/embed`, batches of 16, `truncate=False` | Batching cuts HTTP overhead; `truncate=False` makes over-long input fail instead of being silently cut. |
+| nomic task prefixes `search_document: ` / `search_query: `, configurable | The model was trained with them. See measurement below. |
+| Token counts from Ollama are tracked (`tokens_used`) | Groundwork for token-usage logging. |
+| Vectors are L2-normalised by Ollama, so dot product = cosine similarity | Verified (norm 1.0). |
+
+### Measurement: sanity check on 7 paraphrased questions
+
+Corpus: 3 PDFs, 9 pages, 21 chunks (231-800 chars, mean 706). Embedding on CPU:
+21 chunks, 3,122 tokens, ~7 s (~340 ms/chunk).
+
+| Setting | Top-1 chunk on an expected page |
+|---|---|
+| With prefixes | 6/7 |
+| Without prefixes | 6/7 |
+
+- The same question failed in both runs: "What is the deadline for handing in
+  travel receipts?" ranked the leave carry-over chunk (Handbook p.2, about a
+  "31 March" deadline) above the expense-claims chunk (Travel Policy p.3, rank
+  2, score 0.689 vs 0.695). The embedding matched the idea of a deadline rather
+  than the topic. The word "receipts" appears literally on the correct page, so
+  keyword retrieval (BM25, Milestone 6) is a likely fix. Left unfixed as a
+  baseline failure case.
+- Prefixes raise all similarity scores (~+0.07) but did not change top-1 on
+  this tiny set. Kept because the model expects them; to be re-measured on the
+  full evaluation set.
+- Margins can be very small: for the vacation-days question the correct chunk
+  beat a per-diem chunk ("absence of more than eight hours") by only 0.006.
+- 7 questions is far too few to draw conclusions; this is a smoke test only.
+
+### Known limitations (chunking)
+
+- Fixed-size chunks can start or end mid-sentence (visible in the output).
+- Running page headers and footers end up in the first/last chunk of each page.

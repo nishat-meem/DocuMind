@@ -38,6 +38,12 @@ class Settings:
     processed_data_dir: Path
     chroma_dir: Path
     max_pdf_size_mb: int
+    chunk_size: int  # characters
+    chunk_overlap: int
+    embed_batch_size: int
+    # nomic-embed-text expects these task prefixes
+    embed_document_prefix: str
+    embed_query_prefix: str
 
     def ollama_options(self) -> dict:
         """Extra options to send with each Ollama request."""
@@ -55,6 +61,11 @@ def load_settings() -> Settings:
         processed_data_dir=_resolve_path("PROCESSED_DATA_DIR", "data/processed"),
         chroma_dir=_resolve_path("CHROMA_DIR", "chroma_db"),
         max_pdf_size_mb=int(os.getenv("MAX_PDF_SIZE_MB", "50")),
+        chunk_size=int(os.getenv("CHUNK_SIZE", "800")),
+        chunk_overlap=int(os.getenv("CHUNK_OVERLAP", "150")),
+        embed_batch_size=int(os.getenv("EMBED_BATCH_SIZE", "16")),
+        embed_document_prefix=os.getenv("EMBED_DOCUMENT_PREFIX", "search_document: "),
+        embed_query_prefix=os.getenv("EMBED_QUERY_PREFIX", "search_query: "),
     )
 
 
