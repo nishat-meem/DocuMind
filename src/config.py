@@ -1,0 +1,61 @@
+"""Project settings, read from environment variables or a local .env file."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# existing env vars win over .env
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+
+def _resolve_path(env_var: str, default: str) -> Path:
+    """Relative paths are resolved from the project root."""
+    path = Path(os.getenv(env_var, default))
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def _optional_int(env_var: str) -> int | None:
+    """Unset or empty -> None."""
+    value = os.getenv(env_var, "").strip()
+    return int(value) if value else None
+
+
+@dataclass(frozen=True)
+class Settings:
+    ollama_host: str
+    # GPU layers for Ollama; None = Ollama decides, 0 = CPU only
+    ollama_num_gpu: int | None
+    llm_model: str
+    embedding_model: str
+    raw_data_dir: Path
+    sample_data_dir: Path
+    processed_data_dir: Path
+    chroma_dir: Path
+    max_pdf_size_mb: int
+
+    def ollama_options(self) -> dict:
+        """Extra options to send with each Ollama request."""
+        return {} if self.ollama_num_gpu is None else {"num_gpu": self.ollama_num_gpu}
+
+
+def load_settings() -> Settings:
+    return Settings(
+        ollama_host=os.getenv("OLLAMA_HOST", "http://localhost:11434"),
+        ollama_num_gpu=_optional_int("OLLAMA_NUM_GPU"),
+        llm_model=os.getenv("LLM_MODEL", "llama3.2"),
+        embedding_model=os.getenv("EMBEDDING_MODEL", "nomic-embed-text"),
+        raw_data_dir=_resolve_path("RAW_DATA_DIR", "data/raw"),
+        sample_data_dir=_resolve_path("SAMPLE_DATA_DIR", "data/samples"),
+        processed_data_dir=_resolve_path("PROCESSED_DATA_DIR", "data/processed"),
+        chroma_dir=_resolve_path("CHROMA_DIR", "chroma_db"),
+        max_pdf_size_mb=int(os.getenv("MAX_PDF_SIZE_MB", "50")),
+    )
+
+
+settings = load_settings()

@@ -1,0 +1,12 @@
+[project]
+name = "documind"
+version = "0.1.0"
+description = "Local enterprise document intelligence (RAG) platform"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "ollama: needs a running Ollama server",
+]

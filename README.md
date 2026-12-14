@@ -1,0 +1,87 @@
+# DocuMind — Enterprise Document Intelligence Platform
+
+A local Retrieval-Augmented Generation (RAG) application: upload business PDFs,
+ask questions in natural language, and get answers grounded in the documents
+with document and page citations — or a clear statement that the documents do
+not contain enough evidence.
+
+All parsing, embedding, storage and inference run **locally**; no document
+content is sent to external APIs.
+
+## Status
+
+Proof of concept, built incrementally. Only the items ticked below are
+implemented and tested.
+
+- [x] Milestone 1 — Environment and project setup
+- [x] Milestone 2 — PDF ingestion
+- [ ] Milestone 3 — Chunking and embeddings
+- [ ] Milestone 4 — Vector storage and basic retrieval
+- [ ] Milestone 5 — LLM generation and citations
+- [ ] Milestone 6 — Advanced RAG (BM25, hybrid, reranking)
+- [ ] Milestone 7 — Evaluation
+- [ ] Milestone 8 — FastAPI and Streamlit
+- [ ] Milestone 9 — Portfolio readiness
+
+## Stack
+
+| Concern | Choice |
+|---|---|
+| Language | Python 3.11 |
+| PDF extraction | PyMuPDF |
+| Embeddings | `nomic-embed-text` via Ollama (768-dim) |
+| LLM | `llama3.2` (3B) via Ollama |
+| Vector database | ChromaDB (local, telemetry disabled) |
+| Tests | pytest |
+
+## Setup (Windows, PowerShell)
+
+Prerequisites: Python 3.11+, [Ollama](https://ollama.com), Git.
+
+```powershell
+# 1. Create and populate the virtual environment
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 2. Pull the local models
+ollama pull llama3.2
+ollama pull nomic-embed-text
+
+# 3. Create local configuration (edit if needed)
+Copy-Item .env.example .env
+
+# 4. Verify the environment
+.\.venv\Scripts\python.exe -m scripts.check_environment
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+If Ollama fails with a CUDA error, keep `OLLAMA_NUM_GPU=0` in `.env` to run
+inference on the CPU.
+
+## Sample corpus
+
+`data/samples/` holds three synthetic policy PDFs for a fictional company
+(Employee Handbook, IT Security Policy, Travel Policy, 3 pages each). They are
+generated from text in `scripts/generate_sample_pdfs.py` and contain deliberate
+cross-references and two conflicts between documents for later evaluation.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.generate_sample_pdfs     # regenerate (deterministic)
+.\.venv\Scripts\python.exe -m scripts.inspect_ingestion --save # ingest + inspect
+```
+
+## Project layout
+
+```
+src/config.py                       Central settings (read from .env)
+src/ingestion/pdf_loader.py         PDF validation + raw page-by-page extraction
+src/ingestion/document_processor.py Cleaning, provenance-tagged pages, batch ingestion
+scripts/check_environment.py        Environment verification
+scripts/generate_sample_pdfs.py     Builds the synthetic corpus
+scripts/inspect_ingestion.py        Prints/saves extracted text for manual review
+tests/                              pytest suite
+docs/DECISIONS.md                   Design decisions and findings
+```
+
+Further modules (ingestion, chunking, retrieval, generation) are added as each
+milestone is implemented.
