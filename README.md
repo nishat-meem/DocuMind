@@ -17,7 +17,7 @@ implemented and tested.
 - [x] Milestone 2 — PDF ingestion
 - [x] Milestone 3 — Chunking and embeddings
 - [x] Milestone 4 — Vector storage and basic retrieval
-- [ ] Milestone 5 — LLM generation and citations
+- [x] Milestone 5 — LLM generation and citations
 - [ ] Milestone 6 — Advanced RAG (BM25, hybrid, reranking)
 - [ ] Milestone 7 — Evaluation
 - [ ] Milestone 8 — FastAPI and Streamlit
@@ -84,6 +84,24 @@ cross-references and two conflicts between documents for later evaluation.
 `chroma_db/` is local and git-ignored. Each build checks every stored chunk
 against its source page.
 
+## Ask questions
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.ask "How many vacation days do I get?"
+.\.venv\Scripts\python.exe -m scripts.ask "..." --show-prompt   # also print the prompt sent to the LLM
+.\.venv\Scripts\python.exe -m scripts.ask                        # run the 11 check questions
+```
+
+Answers cite sources as `[n]`, which map to a document and page. If the
+documents don't cover the question, or the model's reply has no valid
+citation, the answer is "I could not find the answer in the provided
+documents." Numbers in a cited sentence are checked against the cited page,
+and mismatches are shown as warnings.
+
+On CPU (no GPU used) an answer takes about 20-40 s with `llama3.2`, most of
+it spent reading the ~1,100-token prompt. See `docs/DECISIONS.md` for the
+measured results and known weaknesses.
+
 ## Project layout
 
 ```
@@ -95,12 +113,17 @@ src/embeddings/embedding_model.py   Batched embeddings via Ollama
 src/retrieval/vector_store.py       Persistent ChromaDB collection (cosine)
 src/retrieval/retriever.py          Question -> top-k chunks with scores and timings
 src/indexing.py                     ingest -> chunk -> embed -> store, plus index verification
+src/generation/llm.py               Chat calls to the local LLM via Ollama, with token and timing info
+src/generation/prompts.py           Grounding prompt, source formatting, citation parsing
+src/generation/citation_check.py    Checks numbers in cited sentences against the cited pages
+src/answering.py                    question -> retrieve -> LLM -> checked answer with citations
 scripts/check_environment.py        Environment verification
 scripts/generate_sample_pdfs.py     Builds the synthetic corpus
 scripts/inspect_ingestion.py        Prints/saves extracted text for manual review
 scripts/inspect_chunks.py           Chunk stats, embedding run and sanity check
 scripts/build_index.py              Build/rebuild the vector index
 scripts/query_index.py              Search the index from the command line
+scripts/ask.py                      Ask questions, or run the check questions
 tests/                              pytest suite
 docs/DECISIONS.md                   Design decisions and findings
 ```

@@ -51,7 +51,7 @@ def run_question_set(retriever: Retriever, top_k: int) -> None:
     n = len(SANITY_QUESTIONS)
     print(f"\nExpected page at rank 1: {top1}/{n}    within top {top_k}: {topk}/{n}")
     print(f"Retrieval latency: median {statistics.median(latencies):.0f} ms, max {max(latencies):.0f} ms "
-          "(first query includes model load)")
+          "(first query includes connecting to Ollama)")
 
 
 def main() -> int:

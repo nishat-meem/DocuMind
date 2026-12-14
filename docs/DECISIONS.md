@@ -128,7 +128,7 @@ Corpus: 3 PDFs, 9 pages, 21 chunks (231-800 chars, mean 706). Embedding on CPU:
 | Expected page at rank 1 | 6/7 |
 | Expected page within top 5 | 7/7 |
 | Retrieval latency (embed + search), median | ~50 ms |
-| First query | ~2.1 s (Ollama loads the embedding model) |
+| First query | ~2.1 s (corrected in Milestone 5: this was a slow `localhost` connection, not model loading) |
 | Index build, 3 PDFs / 21 chunks | ~8-9 s on CPU |
 
 Scores are identical to the in-memory dot products from Milestone 3, which
@@ -157,3 +157,76 @@ threshold at most as an additional guard, tuned on the evaluation set.
 - Filename is treated as document identity: two different files with the
   same name in different folders would replace each other.
 - Pure semantic search; keyword matches are not used yet.
+
+
+## Milestone 5 - LLM generation and citations
+
+### Decisions
+
+| Decision | Why |
+|---|---|
+| Sources are numbered `[1]..[n]` in the prompt; the model cites numbers, code maps them to document and page | A 3B model copies short numbers far more reliably than filenames. The mapping to document/page is done in code, so a citation can never name a file that wasn't retrieved. |
+| Fixed not-found sentence for abstention | Easy to detect in code. Detection ignores case and punctuation. |
+| A reply with no valid citation is not shown as an answer | It can't be traced to the documents. It becomes the not-found answer; the raw reply is kept in `Answer.model_text` for debugging. Measured effect: "Is there a dress code?" got "There is no mention of a dress code..." (no citation), which is now treated as an abstention. |
+| Citations to numbers that weren't given (e.g. `[7]` with 5 sources) are dropped and reported | llama3.2 produced these in early prompt versions. |
+| Number check on cited sentences (`citation_check.py`) | Every number in a cited sentence must appear on the cited page (in any passage shown from that page). Cheap, needs no second LLM call, and caught both wrong citations seen in the final run. It does not check wording or meaning. |
+| Retrieval score guard (`MIN_RELEVANCE_SCORE=0.5`) before calling the LLM | Skips a ~30 s LLM call when nothing relevant was found. Set below the lowest out-of-scope score measured in Milestone 4 (0.52), so in practice the prompt does the abstaining and the guard only catches clearly unrelated questions. Not tuned yet. |
+| `temperature=0`, fixed seed, `num_ctx=4096` set explicitly | Repeatable answers (two runs of the 11 questions gave identical text). Ollama cuts prompts longer than the context window without an error, so the client logs a warning when the prompt fills it. |
+| `OLLAMA_HOST=127.0.0.1` instead of `localhost` | On this Windows machine every new connection to `localhost` took ~2.05 s (IPv6 tried first), against ~30 ms for `127.0.0.1`. This was the ~2 s "first query" in Milestone 4, which was wrongly put down to model loading. |
+
+### Prompt iterations (11 check questions in `scripts/ask.py`, top-5)
+
+| Version | Change | Checks passed | Notes |
+|---|---|---|---|
+| v1 | Rules only | 7/11 | Missed both conflicts; one uncited answer; one citation to `[7]` |
+| v2 | Added a worked example of a conflict answer + reminder after the question | 6/11 | The example made the model claim conflicts on simple questions ("the sources differ" for annual leave). Removed. |
+| v3 | Plain conflict rule, "use only sources [1] to [n]", no example; uncited reply = abstention | 9/11 | Final version |
+
+The checks are a smoke test, not the evaluation (Milestone 7). Reading the
+v3 answers by hand:
+
+- Single-document, paraphrased and keyword-trap questions: correct facts and
+  correct pages, although some answers add filler ("[5] does not mention...").
+- Lost device conflict: both rules (1 hour, 48 hours) stated with correct
+  citations.
+- Expense deadline conflict: not handled. The model attached the 48-hour
+  lost-device rule to expenses, and cited the handbook's 60 days to a
+  travel policy page. The number check flagged the wrong citation.
+- Partial question: the 28 days are stated but cited to the travel policy
+  (flagged by the number check); the company car is correctly reported as
+  not covered.
+- Multi-document laptop question: both documents cited, but the answer also
+  lists unrelated facts from the same pages (receipts over EUR 10, the
+  30-day expense deadline).
+- All three out-of-scope questions abstained.
+
+With top-3 instead of top-5 the score dropped to 7/11: the multi-document
+and partial questions lost a needed page. Kept top-5.
+
+### Measurement: latency on CPU (final run, model unloaded first)
+
+| Metric | Result |
+|---|---|
+| Prompt size | ~1,040-1,170 tokens (5 chunks + instructions) |
+| LLM time per question, median / max | 31.3 s / 42.4 s |
+| Prompt processing speed, median | ~48 tokens/s |
+| Answer generation | ~8 tokens/s; most answers are 12-120 tokens |
+| Retrieval | ~50-130 ms |
+
+Reading the prompt is about two thirds of the time. Ollama keeps a cache of
+recent prompts: repeating an identical prompt took 1.6 s instead of 25 s.
+Repeated runs therefore look much faster than a first run, so the check run
+unloads the model first.
+
+### Known limitations (generation)
+
+- llama3.2 (3B) does not reliably notice conflicting sources, and sometimes
+  cites the wrong source for a correct fact. The number check catches some
+  of these, but only when the fact contains a number.
+- Answers can include true but irrelevant facts from the retrieved pages.
+- The not-found sentence is detected by text match; a paraphrased refusal
+  is caught only because it has no citation.
+- ~30 s per answer on CPU. A GPU or a smaller prompt (fewer or shorter
+  chunks) would help; neither is measured yet.
+- A larger local model (7-8B) may handle conflicts and citations better but
+  would be slower on CPU. Not tested.

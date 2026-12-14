@@ -46,6 +46,12 @@ class Settings:
     # nomic-embed-text expects these task prefixes
     embed_document_prefix: str
     embed_query_prefix: str
+    llm_temperature: float
+    llm_num_ctx: int  # context window in tokens; Ollama cuts longer prompts silently
+    llm_max_tokens: int
+    llm_timeout_s: float
+    # skip the LLM and abstain when the best retrieved chunk scores below this
+    min_relevance_score: float
 
     def ollama_options(self) -> dict:
         """Extra options to send with each Ollama request."""
@@ -54,7 +60,9 @@ class Settings:
 
 def load_settings() -> Settings:
     return Settings(
-        ollama_host=os.getenv("OLLAMA_HOST", "http://localhost:11434"),
+        # 127.0.0.1, not localhost: on Windows localhost tries IPv6 first and
+        # each new connection waited ~2 s before falling back
+        ollama_host=os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434"),
         ollama_num_gpu=_optional_int("OLLAMA_NUM_GPU"),
         llm_model=os.getenv("LLM_MODEL", "llama3.2"),
         embedding_model=os.getenv("EMBEDDING_MODEL", "nomic-embed-text"),
@@ -70,6 +78,11 @@ def load_settings() -> Settings:
         embed_batch_size=int(os.getenv("EMBED_BATCH_SIZE", "16")),
         embed_document_prefix=os.getenv("EMBED_DOCUMENT_PREFIX", "search_document: "),
         embed_query_prefix=os.getenv("EMBED_QUERY_PREFIX", "search_query: "),
+        llm_temperature=float(os.getenv("LLM_TEMPERATURE", "0")),
+        llm_num_ctx=int(os.getenv("LLM_NUM_CTX", "4096")),
+        llm_max_tokens=int(os.getenv("LLM_MAX_TOKENS", "400")),
+        llm_timeout_s=float(os.getenv("LLM_TIMEOUT_S", "300")),
+        min_relevance_score=float(os.getenv("MIN_RELEVANCE_SCORE", "0.5")),
     )
 
 

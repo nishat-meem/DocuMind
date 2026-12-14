@@ -1,0 +1,148 @@
+"""Question answering: retrieve passages, ask the LLM, check the citations."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+
+from src.generation.citation_check import unsupported_numbers
+from src.generation.llm import OllamaLLM
+from src.generation.prompts import (
+    NOT_FOUND,
+    SYSTEM_PROMPT,
+    build_user_prompt,
+    extract_citations,
+    is_not_found,
+)
+from src.retrieval.retriever import Retriever
+from src.retrieval.vector_store import StoredChunk
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Citation:
+    number: int  # the [n] used in the answer text
+    filename: str
+    page_number: int
+    chunk_id: str
+
+
+@dataclass
+class Answer:
+    question: str
+    text: str
+    citations: list[Citation]
+    sources: list[StoredChunk]  # everything shown to the model, cited or not
+    abstained: bool
+    abstain_reason: str = ""
+    warnings: list[str] = field(default_factory=list)
+    timings: dict[str, float] = field(default_factory=dict)  # milliseconds
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    model_text: str = ""  # the LLM's raw reply, kept even when it is not used
+
+    @property
+    def total_ms(self) -> float:
+        return sum(self.timings.get(k, 0.0) for k in ("embed_ms", "search_ms", "llm_ms"))
+
+    @property
+    def cited_pages(self) -> list[tuple[str, int]]:
+        pages: list[tuple[str, int]] = []
+        for c in self.citations:
+            if (c.filename, c.page_number) not in pages:
+                pages.append((c.filename, c.page_number))
+        return pages
+
+
+class QuestionAnswerer:
+    def __init__(
+        self,
+        retriever: Retriever,
+        llm: OllamaLLM,
+        top_k: int = 5,
+        min_score: float = 0.5,
+    ) -> None:
+        self.retriever = retriever
+        self.llm = llm
+        self.top_k = top_k
+        self.min_score = min_score
+
+    def answer(self, question: str) -> Answer:
+        sources = self.retriever.retrieve(question, self.top_k)
+        timings = dict(self.retriever.last_timings)
+
+        if not sources:
+            return self._abstain(question, sources, timings, "the index returned no passages")
+        best = sources[0].score or 0.0
+        if best < self.min_score:
+            reason = f"best passage scored {best:.2f}, below the {self.min_score:.2f} threshold"
+            return self._abstain(question, sources, timings, reason)
+
+        resp = self.llm.chat(SYSTEM_PROMPT, build_user_prompt(question, sources))
+        timings["llm_ms"] = resp.duration_ms
+        timings["llm_prompt_ms"] = resp.prompt_ms  # parts of llm_ms, not extra time
+        timings["llm_generation_ms"] = resp.generation_ms
+
+        warnings: list[str] = []
+        citations: list[Citation] = []
+        for n in extract_citations(resp.text):
+            if 1 <= n <= len(sources):
+                s = sources[n - 1]
+                citations.append(Citation(n, s.filename, s.page_number, s.chunk_id))
+            else:
+                warnings.append(f"answer cites [{n}], but only {len(sources)} sources were given")
+
+        text, reason = resp.text, ""
+        if not citations:
+            # an uncited reply can't be checked against the documents, so it isn't shown as an answer
+            reason = (
+                "the model found no answer in the sources"
+                if is_not_found(resp.text)
+                else "the model's reply had no valid citations"
+            )
+            text = NOT_FOUND
+        else:
+            # llama3.2 sometimes adds the not-found sentence after a real answer
+            text = re.sub(re.escape(NOT_FOUND), "", text, flags=re.IGNORECASE).strip()
+            warnings.extend(f"citation check: {p}" for p in unsupported_numbers(text, sources))
+        if resp.truncated:
+            warnings.append("answer was cut off at the token limit")
+        abstained = bool(reason)
+
+        answer = Answer(
+            question=question,
+            text=text,
+            citations=citations,
+            sources=sources,
+            abstained=abstained,
+            abstain_reason=reason,
+            warnings=warnings,
+            timings=timings,
+            prompt_tokens=resp.prompt_tokens,
+            completion_tokens=resp.completion_tokens,
+            model_text=resp.text,
+        )
+        logger.info(
+            "Answered in %.0f ms (%d prompt + %d completion tokens), %d citations, abstained=%s",
+            answer.total_ms, resp.prompt_tokens, resp.completion_tokens,
+            len(citations), abstained,
+        )
+        for w in warnings:
+            logger.warning(w)
+        return answer
+
+    def _abstain(
+        self, question: str, sources: list[StoredChunk], timings: dict[str, float], reason: str
+    ) -> Answer:
+        logger.info("Abstaining without calling the LLM: %s", reason)
+        return Answer(
+            question=question,
+            text=NOT_FOUND,
+            citations=[],
+            sources=sources,
+            abstained=True,
+            abstain_reason=reason,
+            timings=timings,
+        )
