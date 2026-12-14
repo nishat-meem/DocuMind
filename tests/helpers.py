@@ -9,6 +9,7 @@ import re
 import pytest
 
 from src.config import load_settings
+from src.generation.llm import LLMResponse
 
 
 def _ollama_available() -> bool:
@@ -49,3 +50,23 @@ class FakeEmbedder:
 
     def embed_query(self, text):
         return self._vector(text)
+
+
+class FakeLLM:
+    """Returns a fixed reply (or raises `error`) and records the prompts it was given."""
+
+    def __init__(self, reply: str, truncated: bool = False, error: Exception | None = None):
+        self.reply = reply
+        self.truncated = truncated
+        self.error = error
+        self.prompts: list[str] = []
+
+    def chat(self, system: str, user: str) -> LLMResponse:
+        if self.error:
+            raise self.error
+        self.prompts.append(user)
+        return LLMResponse(self.reply, prompt_tokens=500, completion_tokens=20,
+                           duration_ms=10.0, truncated=self.truncated)
+
+    def unload(self) -> None:
+        pass

@@ -4,4 +4,8 @@ ollama==0.6.3
 httpx==0.28.1
 python-dotenv==1.2.4
 fastembed==0.10.0
+fastapi==0.168.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+streamlit==1.68.0
 pytest==9.2.0

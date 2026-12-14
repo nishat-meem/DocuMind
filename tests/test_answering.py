@@ -5,26 +5,12 @@ import pytest
 from src.answering import QuestionAnswerer
 from src.config import settings
 from src.embeddings.embedding_model import OllamaEmbedder
-from src.generation.llm import LLMResponse, OllamaLLM
+from src.generation.llm import OllamaLLM
 from src.generation.prompts import NOT_FOUND
 from src.indexing import index_directory
 from src.retrieval.retriever import Retriever, build_retriever
 from src.retrieval.vector_store import VectorStore
-from tests.helpers import FakeEmbedder, requires_ollama
-
-
-class FakeLLM:
-    """Returns a fixed reply and records the prompts it was given."""
-
-    def __init__(self, reply: str, truncated: bool = False):
-        self.reply = reply
-        self.truncated = truncated
-        self.prompts: list[str] = []
-
-    def chat(self, system: str, user: str) -> LLMResponse:
-        self.prompts.append(user)
-        return LLMResponse(self.reply, prompt_tokens=500, completion_tokens=20,
-                           duration_ms=10.0, truncated=self.truncated)
+from tests.helpers import FakeEmbedder, FakeLLM, requires_ollama
 
 
 @pytest.fixture

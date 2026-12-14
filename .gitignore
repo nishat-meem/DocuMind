@@ -8,6 +8,7 @@ venv/
 
 # Local config
 .env
+.streamlit/secrets.toml
 
 # Documents and generated data
 data/raw/

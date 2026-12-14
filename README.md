@@ -20,7 +20,7 @@ implemented and tested.
 - [x] Milestone 5 — LLM generation and citations
 - [x] Milestone 6 — Advanced RAG (BM25, hybrid, reranking, file filters)
 - [x] Milestone 7 — Evaluation
-- [ ] Milestone 8 — FastAPI and Streamlit
+- [x] Milestone 8 — FastAPI and Streamlit
 - [ ] Milestone 9 — Portfolio readiness
 
 ## Stack
@@ -34,6 +34,8 @@ implemented and tested.
 | Vector database | ChromaDB (local, telemetry disabled) |
 | Keyword search | BM25, own implementation |
 | Reranker | `ms-marco-MiniLM-L-6-v2` cross-encoder via fastembed (ONNX, CPU) |
+| API | FastAPI + Pydantic, served by uvicorn on 127.0.0.1 |
+| UI | Streamlit (usage statistics turned off) |
 | Tests | pytest |
 
 ## Setup (Windows, PowerShell)
@@ -120,7 +122,38 @@ page; each failure is marked as a retrieval or a generation failure. A
 review sheet with every answer next to its reference is written for manual
 checking. Results and failure analysis: [docs/EVALUATION.md](docs/EVALUATION.md).
 
-## Ask questions
+## Run the app
+
+Two terminals, both from the project root. Build the index first (see
+above), or upload PDFs in the UI.
+
+```powershell
+# terminal 1: API (http://127.0.0.1:8000/docs for interactive docs)
+.\.venv\Scripts\python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000
+
+# terminal 2: UI (opens on http://127.0.0.1:8501)
+.\.venv\Scripts\python.exe -m streamlit run app/ui.py
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Ollama reachable, number of documents and chunks, models in use |
+| `GET /documents` | Indexed documents with chunk and page counts |
+| `POST /documents` | Upload a PDF (multipart field `file`); indexed immediately |
+| `DELETE /documents/{filename}` | Remove a document from the index |
+| `POST /search` | Retrieval only: `{"question", "top_k", "filenames"}` |
+| `POST /ask` | Answer with citations: `{"question", "filenames"}` |
+
+Errors return `{"detail": "..."}`: 400 unreadable PDF or no text, 404
+unknown document, 409 same content already indexed under another name,
+413 file too large, 415 not a `.pdf`, 422 invalid request, 503 Ollama or a
+model not available. Uploaded files are checked in a temporary folder and
+kept in `data/raw/` (git-ignored) only after they were indexed.
+
+Both servers listen on 127.0.0.1 only. They are meant for local use: there
+is no authentication.
+
+## Ask questions from the command line
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.ask "How many vacation days do I get?"
@@ -158,6 +191,12 @@ src/generation/llm.py               Chat calls to the local LLM via Ollama, with
 src/generation/prompts.py           Grounding prompt, source formatting, citation parsing
 src/generation/citation_check.py    Checks numbers in cited sentences against the cited pages
 src/answering.py                    question -> retrieve -> LLM -> checked answer with citations
+src/service.py                      Pipeline behind one object for the API: upload, delete, ask, search, health
+app/api.py                          FastAPI app and error mapping
+app/schemas.py                      Pydantic request and response models
+app/client.py                       HTTP client for the API (used by the UI)
+app/ui.py                           Streamlit UI
+.streamlit/config.toml              Streamlit settings (local only, no usage statistics)
 scripts/check_environment.py        Environment verification
 scripts/generate_sample_pdfs.py     Builds the synthetic corpus
 scripts/inspect_ingestion.py        Prints/saves extracted text for manual review
@@ -172,6 +211,3 @@ docs/EVALUATION.md                  Evaluation results and failure analysis
 tests/                              pytest suite
 docs/DECISIONS.md                   Design decisions and findings
 ```
-
-Further modules (ingestion, chunking, retrieval, generation) are added as each
-milestone is implemented.

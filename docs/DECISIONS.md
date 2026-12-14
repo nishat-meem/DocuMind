@@ -352,3 +352,44 @@ Full results and failure analysis: [EVALUATION.md](EVALUATION.md).
 | Answerable questions refused | 0 of 26 |
 | Failures caused by retrieval | 0 |
 | Median time per question (CPU) | 27.6 s |
+
+## Milestone 8 - API and UI
+
+### Decisions
+
+| Decision | Why |
+|---|---|
+| `DocuMindService` in `src/service.py` holds ingestion, search and answering; the API is a thin layer over it | The same logic can be called from scripts and tests without HTTP. `create_app(service)` takes a service, so tests use a fake embedder and LLM. |
+| Pydantic request and response models in `app/schemas.py` | Input is validated before it reaches the pipeline (question length, `top_k` range, filename count) and the response shape is documented in `/docs`. |
+| Streamlit UI talks to the API over HTTP through `app/client.py` | One code path for answering. The UI has no direct access to ChromaDB or Ollama. |
+| Uploads are checked and indexed from a temporary folder, then copied to `data/raw/` | A failed upload leaves nothing behind. |
+| Same content under a different filename returns 409 | Document ids come from the file hash, so a renamed copy would otherwise replace the original silently. Re-uploading the same file under the same name re-indexes it. |
+| Filenames are reduced to a safe basename and must end in `.pdf` | Blocks path traversal and odd characters in stored names. |
+| Errors mapped to status codes (400 bad PDF, 404 unknown document, 409 duplicate, 413 too large, 415 not a PDF, 422 invalid request, 503 Ollama or reranker unavailable, 500 store error) | Callers can tell their own mistakes from a missing local service. |
+| One lock around index writes | Indexing and deleting change both Chroma and the in-memory BM25 index. |
+| Both servers bind to 127.0.0.1, no authentication | It is a local single-user tool. It is not meant to be exposed on a network. |
+| Streamlit usage statistics turned off in `.streamlit/config.toml` | Nothing leaves the machine. |
+| UI tested with Streamlit `AppTest` against a stubbed client | Checks the page renders documents, answers and API errors without starting servers. |
+
+### Live check
+
+| Step | Result |
+|---|---|
+| `GET /health` | OK, 3 documents, 21 chunks, hybrid + rerank |
+| `POST /ask` (all documents) | Correct cited answer, 28.4 s |
+| `POST /ask` filtered to one document | Correct citation, 4.5 s |
+| Upload a 1-page synthetic PDF | Indexed in 0.3 s |
+| Upload a renamed copy / a `.txt` file | 409 / 415 |
+| Unknown filename / empty question | 404 / 422 |
+| Delete the uploaded PDF | Back to 3 documents, 21 chunks; file removed from `data/raw/` |
+
+### Known limitations (Milestone 8)
+
+- No authentication or rate limiting.
+- Single process. BM25 is rebuilt per process, so running several API workers
+  would need a shared keyword index.
+- Answers are returned in one piece, no streaming. On CPU an answer takes
+  around 30 s.
+- Concurrent questions queue in Ollama.
+- Indexing runs inside the request; a large PDF holds the request open until
+  it is embedded.
