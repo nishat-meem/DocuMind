@@ -101,3 +101,15 @@ def test_mismatched_lengths_rejected(store):
     chunks = chunk_document(_doc("a.pdf", ["text"]), 800, 150)
     with pytest.raises(ValueError):
         store.add_chunks(chunks, [])
+
+
+def test_search_can_be_limited_to_files(filled_store):
+    query = FakeEmbedder().embed_query("Passwords must be at least 14 characters long")
+    results = filled_store.search(query, 5, filenames=["handbook.pdf"])
+    assert results
+    assert {r.filename for r in results} == {"handbook.pdf"}
+    assert all(r.semantic_score == r.score for r in results)
+
+
+def test_filenames_lists_indexed_files(filled_store):
+    assert filled_store.filenames() == ["handbook.pdf", "security.pdf"]

@@ -230,3 +230,97 @@ unloads the model first.
   chunks) would help; neither is measured yet.
 - A larger local model (7-8B) may handle conflicts and citations better but
   would be slower on CPU. Not tested.
+
+## Milestone 6 - Advanced retrieval
+
+### Decisions
+
+| Decision | Why |
+|---|---|
+| Labelled question set written before any comparison (`data/eval/questions.json`) | 7 sanity questions were too few to compare methods. 27 questions in 10 categories (23 answerable, 4 out of scope), each listing every page that holds part of the answer. Milestone 7 will add reference answers. |
+| Page-level metrics: hit@1, hit@5, all-relevant@5, MRR | Answers are cited by page. all-relevant@5 matters for multi-document and conflict questions, where one page is not enough. |
+| BM25 written by hand (`bm25.py`, ~60 lines), not `rank_bm25` | Small, easy to test, and no extra dependency. Lowercase word tokens, a short stopword list and plural stripping (`passwords` -> `password`). Kept in memory and rebuilt from the vector store, so both methods always see the same chunks. |
+| Hybrid via reciprocal rank fusion (k=60) | Cosine similarity (0-1) and BM25 (unbounded) are on different scales; RRF only uses ranks, so no weights to tune. |
+| Cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2` via fastembed | ONNX model on CPU (80 MB). fastembed reuses the onnxruntime and tokenizers that ChromaDB already installs, so it added 5 small packages and no PyTorch. Downloaded once into `models/` (git-ignored); no text leaves the machine. |
+| File filter (`--file`, `filenames=`) | Chroma `where={"filename": {"$in": [...]}}` for semantic search, the same check in Python for BM25. Unknown file names are rejected with the list of indexed files. |
+| Relevance guard uses the cosine similarity, not the final score | After fusion or reranking the final score is on another scale. With no cosine score (BM25 only), the guard is skipped. |
+| Default: hybrid + rerank, 20 candidates per method | Best retrieval results below. On this corpus it ties semantic + rerank; it is preferred because BM25 brings exact-term matches into the candidate pool (semantic search had the TripDesk page outside its top 5), which matters more as the corpus grows. Not shown on a larger corpus. |
+
+### Measurement: retrieval methods (top-5, 23 answerable questions)
+
+| Method | hit@1 | hit@5 | all@5 | MRR | ms per question |
+|---|---|---|---|---|---|
+| semantic | 83% | 96% | 91% | 0.88 | 51 |
+| bm25 | 83% | 96% | 96% | 0.87 | <1 |
+| hybrid | 91% | 100% | 96% | 0.95 | 52 |
+| semantic + rerank | 100% | 100% | 96% | 1.00 | 591 |
+| bm25 + rerank | 91% | 96% | 96% | 0.93 | 222 |
+| hybrid + rerank | 100% | 100% | 96% | 1.00 | 634 |
+
+One question is ~4 percentage points. The all@5 miss for every method is
+the ambiguous question, which has four relevant pages.
+
+What each method gets wrong:
+- Semantic misses exact terms: "What is extension 4444 for?" (relevant page
+  at rank 4), "forget my TripDesk password" (relevant page not in the top 5).
+- BM25 misses paraphrases: "doctor's note" vs "medical certificate",
+  "married" vs "wedding", and returns nothing for "What is the deadline for
+  submitting?" (no shared word after stopwords; "submitting" is not
+  reduced to "submit").
+- Hybrid fixes most of both; the reranker puts the relevant page first on
+  every answerable question.
+
+With 20 candidates per method and only 21 chunks, the reranker sees almost
+the whole corpus. Re-run with 8 candidates per method: same quality for
+every method, hybrid + rerank 408 ms.
+
+### Finding: neither score separates out-of-scope questions
+
+| Score of the best result | Out of scope (4) | Answerable (23) |
+|---|---|---|
+| Cosine similarity | 0.59-0.61 | min 0.52 ("extension 4444"), median 0.70 |
+| Cross-encoder logit | -11.2 to -7.5 | min -8.7 ("doctor's note"), median 2.0 |
+
+The cross-encoder gives low scores to correct passages when the wording
+differs from the question. A threshold on either score would either let
+out-of-scope questions through or reject answerable ones, so abstention
+stays with the LLM prompt. `MIN_RELEVANCE_SCORE=0.5` stays as a loose guard;
+raising it would reject the exact-term questions.
+
+### Measurement: effect on answers (11 checks from Milestone 5)
+
+| Retrieval | Checks passed |
+|---|---|
+| semantic (Milestone 5) | 9/11 |
+| hybrid + rerank | 7/11 |
+
+Both failures that changed were inspected. In each case every relevant
+page was in the prompt with both methods; only the order differed:
+
+- "How quickly must I report a lost company laptop?": semantic put the IT
+  policy (1 hour) first and the model gave both rules; the reranker put the
+  handbook (48 hours) first and the model gave only that one.
+- "Which security rules apply to my company laptop on a business trip?":
+  the same five chunks in a different order; the travel policy was cited
+  with one order and not the other.
+
+So the drop comes from llama3.2 being sensitive to source order, not from
+missing evidence, and 11 checks are too few to measure answer quality.
+Better retrieval is measured; better answers are not claimed. Answer
+quality is measured properly in Milestone 7.
+
+Retrieval now takes ~0.7-1.2 s per question in the answer pipeline (mostly
+the reranker), against ~34 s for the LLM.
+
+### Known limitations (Milestone 6)
+
+- The question set was written by the person who wrote the corpus, is small,
+  and was used to choose the default method; there is no held-out set.
+- BM25 lives in memory and is rebuilt per process (`Retriever.refresh()`
+  after re-indexing in a long-running process).
+- The plural stripper is crude; a real stemmer would match "submitting" and
+  "submitted".
+- The reranker is an English MS MARCO model.
+- Page headers and footers are part of the chunk text. In one answer the
+  model called a source "The Synthetic demonstration document", taken from
+  the footer.

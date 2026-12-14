@@ -22,7 +22,9 @@ from src.embeddings.embedding_model import EmbeddingError, OllamaEmbedder
 from src.generation.llm import LLMError, OllamaLLM
 from src.generation.prompts import SYSTEM_PROMPT, build_user_prompt
 from src.logging_utils import setup_logging
-from src.retrieval.retriever import Retriever
+from scripts.query_index import check_filenames
+from src.retrieval.reranker import RerankerError
+from src.retrieval.retriever import MODES, build_retriever
 from src.retrieval.vector_store import VectorStore, VectorStoreError
 
 HANDBOOK = "employee_handbook.pdf"
@@ -80,7 +82,8 @@ def print_answer(answer: Answer) -> None:
     for w in answer.warnings:
         print(f"[WARN] {w}")
     t = answer.timings
-    retrieval = f"{t.get('embed_ms', 0) + t.get('search_ms', 0):.0f} ms retrieval"
+    retrieval_ms = sum(v for k, v in t.items() if not k.startswith("llm"))
+    retrieval = f"{retrieval_ms:.0f} ms retrieval"
     if "llm_ms" not in t:
         print(f"({retrieval}, LLM not called)")
         return
@@ -144,6 +147,9 @@ def main() -> int:
     parser.add_argument("question", nargs="?")
     parser.add_argument("--top-k", type=int, default=settings.retrieval_top_k)
     parser.add_argument("--show-prompt", action="store_true", help="print the prompt sent to the LLM")
+    parser.add_argument("--mode", choices=MODES, help="override RETRIEVAL_MODE")
+    parser.add_argument("--no-rerank", action="store_true", help="turn the reranker off")
+    parser.add_argument("--file", action="append", help="only use this file (repeatable)")
     args = parser.parse_args()
 
     setup_logging("WARNING")
@@ -155,14 +161,24 @@ def main() -> int:
     if store.count() == 0:
         print("The index is empty. Run: .\\.venv\\Scripts\\python.exe -m scripts.build_index")
         return 1
+    if error := check_filenames(store, args.file):
+        print(f"[FAIL] {error}")
+        return 1
 
-    retriever = Retriever(OllamaEmbedder.from_settings(), store, args.top_k)
+    try:
+        retriever = build_retriever(
+            store, OllamaEmbedder.from_settings(), mode=args.mode,
+            rerank=False if args.no_rerank else None, top_k=args.top_k,
+        )
+    except RerankerError as exc:
+        print(f"[FAIL] {exc}")
+        return 1
     qa = QuestionAnswerer(retriever, OllamaLLM.from_settings(), args.top_k, settings.min_relevance_score)
-    print(f"LLM: {settings.llm_model}   top-k: {args.top_k}   "
-          f"min relevance: {settings.min_relevance_score}")
+    print(f"LLM: {settings.llm_model}   retrieval: {retriever.description}, top-{args.top_k}   "
+          f"min similarity: {settings.min_relevance_score}")
     try:
         if args.question:
-            answer = qa.answer(args.question)
+            answer = qa.answer(args.question, filenames=args.file)
             if args.show_prompt:
                 print("\n===== system =====\n" + SYSTEM_PROMPT)
                 print("\n===== user =====\n" + build_user_prompt(args.question, answer.sources))

@@ -13,6 +13,8 @@ venv/
 data/raw/
 data/processed/
 chroma_db/
+models/
+data/eval/results/
 logs/
 *.log
 

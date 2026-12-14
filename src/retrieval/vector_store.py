@@ -32,7 +32,12 @@ class StoredChunk:
     start_char: int
     end_char: int
     text: str
-    score: float | None = None  # cosine similarity, only set for search results
+    # scores are only set on search results. `score` is whatever the final
+    # ranking used; the others keep each method's own score for inspection.
+    score: float | None = None
+    semantic_score: float | None = None  # cosine similarity, 0-1
+    keyword_score: float | None = None  # BM25, unbounded
+    rerank_score: float | None = None  # cross-encoder logit, unbounded
 
 
 class VectorStore:
@@ -91,22 +96,31 @@ class VectorStore:
             self._collection.delete(ids=existing)
         return len(existing)
 
-    def search(self, query_embedding: Sequence[float], top_k: int = 5) -> list[StoredChunk]:
+    def search(
+        self,
+        query_embedding: Sequence[float],
+        top_k: int = 5,
+        filenames: Sequence[str] | None = None,
+    ) -> list[StoredChunk]:
+        """Nearest chunks by cosine similarity, optionally only from the given files."""
         if top_k <= 0:
             raise ValueError("top_k must be positive")
         if self.count() == 0:
             return []
+        where = {"filename": {"$in": list(filenames)}} if filenames else None
         result = self._collection.query(
             query_embeddings=[list(query_embedding)],
             n_results=top_k,
+            where=where,
             include=["documents", "metadatas", "distances"],
         )
-        return [
-            _to_stored_chunk(chunk_id, text, meta, score=1.0 - distance)
-            for chunk_id, text, meta, distance in zip(
-                result["ids"][0], result["documents"][0], result["metadatas"][0], result["distances"][0]
-            )
-        ]
+        results = []
+        for chunk_id, text, meta, distance in zip(
+            result["ids"][0], result["documents"][0], result["metadatas"][0], result["distances"][0]
+        ):
+            similarity = 1.0 - distance
+            results.append(_to_stored_chunk(chunk_id, text, meta, score=similarity, semantic_score=similarity))
+        return results
 
     def all_chunks(self) -> list[StoredChunk]:
         result = self._collection.get(include=["documents", "metadatas"])
@@ -126,6 +140,9 @@ class VectorStore:
             entry["pages"].add(meta["page_number"])
         return summary
 
+    def filenames(self) -> list[str]:
+        return sorted({entry["filename"] for entry in self.documents().values()})
+
     def reset(self) -> None:
         """Delete every chunk and recreate an empty collection."""
         name = self._collection.name
@@ -133,7 +150,7 @@ class VectorStore:
         self._collection = self._open_collection(name)
 
 
-def _to_stored_chunk(chunk_id: str, text: str, meta: dict, score: float | None = None) -> StoredChunk:
+def _to_stored_chunk(chunk_id: str, text: str, meta: dict, **scores: float) -> StoredChunk:
     return StoredChunk(
         chunk_id=chunk_id,
         doc_id=meta["doc_id"],
@@ -143,5 +160,5 @@ def _to_stored_chunk(chunk_id: str, text: str, meta: dict, score: float | None =
         start_char=int(meta["start_char"]),
         end_char=int(meta["end_char"]),
         text=text,
-        score=score,
+        **scores,
     )

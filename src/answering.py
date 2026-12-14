@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from src.generation.citation_check import unsupported_numbers
@@ -45,7 +46,8 @@ class Answer:
 
     @property
     def total_ms(self) -> float:
-        return sum(self.timings.get(k, 0.0) for k in ("embed_ms", "search_ms", "llm_ms"))
+        # llm_prompt_ms and llm_generation_ms are parts of llm_ms
+        return sum(v for k, v in self.timings.items() if k not in ("llm_prompt_ms", "llm_generation_ms"))
 
     @property
     def cited_pages(self) -> list[tuple[str, int]]:
@@ -69,15 +71,17 @@ class QuestionAnswerer:
         self.top_k = top_k
         self.min_score = min_score
 
-    def answer(self, question: str) -> Answer:
-        sources = self.retriever.retrieve(question, self.top_k)
+    def answer(self, question: str, filenames: Sequence[str] | None = None) -> Answer:
+        sources = self.retriever.retrieve(question, self.top_k, filenames)
         timings = dict(self.retriever.last_timings)
 
         if not sources:
             return self._abstain(question, sources, timings, "the index returned no passages")
-        best = sources[0].score or 0.0
-        if best < self.min_score:
-            reason = f"best passage scored {best:.2f}, below the {self.min_score:.2f} threshold"
+        # the threshold is on cosine similarity; BM25-only results have none, so no check
+        similarities = [s.semantic_score for s in sources if s.semantic_score is not None]
+        if similarities and max(similarities) < self.min_score:
+            reason = (f"best passage similarity {max(similarities):.2f}, "
+                      f"below the {self.min_score:.2f} threshold")
             return self._abstain(question, sources, timings, reason)
 
         resp = self.llm.chat(SYSTEM_PROMPT, build_user_prompt(question, sources))

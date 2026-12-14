@@ -119,6 +119,24 @@ def check_llm() -> str:
     return f"{settings.llm_model} - replied {answer!r}"
 
 
+def check_reranker() -> str:
+    if not settings.reranker_model:
+        return "off (RERANKER_MODEL is empty)"
+    from src.retrieval.reranker import CrossEncoderReranker
+    from src.retrieval.vector_store import StoredChunk
+
+    # downloads the model into MODEL_CACHE_DIR the first time
+    reranker = CrossEncoderReranker(settings.reranker_model, settings.model_cache_dir)
+    passages = [
+        StoredChunk("a", "d", "x.pdf", 1, 0, 0, 0, "Hotels in Munich cost at most EUR 180 per night."),
+        StoredChunk("b", "d", "x.pdf", 1, 0, 0, 0, "Passwords must be at least 14 characters long."),
+    ]
+    best = reranker.rerank("How long must a password be?", passages)[0]
+    if best.chunk_id != "b":
+        raise RuntimeError("reranker ranked an unrelated passage first")
+    return f"{settings.reranker_model} - loaded from {settings.model_cache_dir}"
+
+
 def main() -> int:
     print("DocuMind environment check")
     print(f"  LLM model:       {settings.llm_model}")
@@ -133,6 +151,7 @@ def main() -> int:
     check("Ollama models", check_ollama_models)
     check("Embedding model", check_embedding)
     check("LLM generation", check_llm)
+    check("Reranker", check_reranker)
 
     failed = [name for name, ok in results if not ok]
     print()

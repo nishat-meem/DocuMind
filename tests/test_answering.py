@@ -8,7 +8,7 @@ from src.embeddings.embedding_model import OllamaEmbedder
 from src.generation.llm import LLMResponse, OllamaLLM
 from src.generation.prompts import NOT_FOUND
 from src.indexing import index_directory
-from src.retrieval.retriever import Retriever
+from src.retrieval.retriever import Retriever, build_retriever
 from src.retrieval.vector_store import VectorStore
 from tests.helpers import FakeEmbedder, requires_ollama
 
@@ -66,6 +66,7 @@ def test_low_retrieval_score_abstains_without_calling_llm(retriever):
     assert answer.abstained
     assert answer.text == NOT_FOUND
     assert "below the 0.99 threshold" in answer.abstain_reason
+    assert "similarity" in answer.abstain_reason
     assert llm.prompts == []
     assert answer.sources  # still returned, so a caller can show what was found
 
@@ -141,7 +142,7 @@ def real_qa(tmp_path_factory):
     store = VectorStore(tmp_path_factory.mktemp("db"), "test_chunks", settings.embedding_model)
     embedder = OllamaEmbedder.from_settings()
     index_directory(settings.sample_data_dir, embedder, store, settings.chunk_size, settings.chunk_overlap)
-    retriever = Retriever(embedder, store, settings.retrieval_top_k)
+    retriever = build_retriever(store, embedder)  # the configured default, e.g. hybrid + rerank
     return QuestionAnswerer(retriever, OllamaLLM.from_settings(), settings.retrieval_top_k,
                             settings.min_relevance_score)
 

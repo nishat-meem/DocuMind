@@ -3,4 +3,5 @@ chromadb==1.5.9
 ollama==0.6.3
 httpx==0.28.1
 python-dotenv==1.2.4
+fastembed==0.10.0
 pytest==9.2.0

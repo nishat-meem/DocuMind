@@ -39,6 +39,11 @@ class Settings:
     chroma_dir: Path
     chroma_collection: str
     retrieval_top_k: int
+    retrieval_mode: str  # semantic, bm25 or hybrid
+    retrieval_candidates: int  # per method, before fusion / reranking
+    rrf_k: int
+    reranker_model: str  # empty = no reranking
+    model_cache_dir: Path
     max_pdf_size_mb: int
     chunk_size: int  # characters
     chunk_overlap: int
@@ -72,6 +77,11 @@ def load_settings() -> Settings:
         chroma_dir=_resolve_path("CHROMA_DIR", "chroma_db"),
         chroma_collection=os.getenv("CHROMA_COLLECTION", "documind_chunks"),
         retrieval_top_k=int(os.getenv("RETRIEVAL_TOP_K", "5")),
+        retrieval_mode=os.getenv("RETRIEVAL_MODE", "hybrid"),
+        retrieval_candidates=int(os.getenv("RETRIEVAL_CANDIDATES", "20")),
+        rrf_k=int(os.getenv("RRF_K", "60")),
+        reranker_model=os.getenv("RERANKER_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2").strip(),
+        model_cache_dir=_resolve_path("MODEL_CACHE_DIR", "models"),
         max_pdf_size_mb=int(os.getenv("MAX_PDF_SIZE_MB", "50")),
         chunk_size=int(os.getenv("CHUNK_SIZE", "800")),
         chunk_overlap=int(os.getenv("CHUNK_OVERLAP", "150")),
